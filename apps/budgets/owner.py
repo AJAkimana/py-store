@@ -27,6 +27,12 @@ class BudgetOwner:
 	def is_household(self) -> bool:
 		return self.household is not None
 
+	def catalogue(self) -> QuerySet:
+		"""The owner's recurring items, archived ones included (not budget-only items)."""
+		from apps.budgets.models import BudgetItem
+
+		return BudgetItem.objects.filter(self.filter(), budget__isnull=True)
+
 	def filter(self, prefix: str = '') -> Q:
 		"""Rows owned by this owner (Budget, BudgetItem, ItemActivation)."""
 		if self.user is not None:
@@ -46,8 +52,9 @@ class BudgetOwner:
 		return instance
 
 	def usable_items(self) -> QuerySet:
-		"""Items this owner can budget for and tag transactions with:
-		own active items plus the system items they have enabled."""
+		"""The catalogue offered when planning a budget and tagging transactions:
+		own active recurring items plus the system items they have enabled.
+		Budget-only items are not included; they are reached through their budget."""
 		from apps.budgets.models import BudgetItem
 
 		enabled_system = Q(
@@ -55,7 +62,7 @@ class BudgetOwner:
 			activations__enabled=True, activations__deleted_at__isnull=True,
 		) & self.filter(prefix='activations__')
 		return BudgetItem.objects.filter(
-			Q(is_active=True) & (self.filter() | enabled_system)).distinct()
+			Q(is_active=True, budget__isnull=True) & (self.filter() | enabled_system)).distinct()
 
 
 def resolve_owner(user: User, household_id: Optional[str] = None) -> BudgetOwner:

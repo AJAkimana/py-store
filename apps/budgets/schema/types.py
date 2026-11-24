@@ -23,8 +23,16 @@ class BudgetItemType(graphene.ObjectType):
 	default_amount = graphene.Float()
 	is_active = graphene.Boolean()
 	is_system = graphene.Boolean(description='Managed by admins; users enable it for their account.')
+	kind = graphene.String(
+		required=True,
+		description='system (admin-managed, switched on per account) | recurring (the owner\'s, '
+		'offered in every budget) | budget (only part of one budget)')
+	budget_id = graphene.ID(description='For budget-only items: the budget they belong to.')
 	enabled = graphene.Boolean(
 		description="Whether the owner can use it: their own active items, or system items they enabled.")
+
+	def resolve_kind(item, info):
+		return item.kind
 
 	def resolve_default_amount(item, info):
 		return _money(item.default_amount)
@@ -98,5 +106,15 @@ class BudgetPaginatorType(graphene.ObjectType):
 
 
 class AllocationInput(graphene.InputObjectType):
-	item_id = graphene.ID(required=True)
+	"""A budget row: an existing item (`itemId`), or a new item (`name`).
+	New items only exist in this budget unless `recurring: true`, which makes them one of
+	the owner's recurring items. With the id of one of the budget's own items, `name`
+	renames it and `recurring: true` promotes it."""
+	item_id = graphene.ID()
+	name = graphene.String()
+	description = graphene.String()
+	recurring = graphene.Boolean(
+		default_value=False,
+		description="Keep the new item for future budgets (it becomes a recurring item; "
+		"the amount becomes its default).")
 	amount = graphene.Float(required=True)

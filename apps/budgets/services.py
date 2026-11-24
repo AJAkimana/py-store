@@ -5,14 +5,16 @@ Budgets of one owner may overlap (eg: a monthly budget next to a house-building 
 so a transaction says which budget it belongs to: `Store.budget` plus `Store.item`.
 Spending is never stored; it is the sum of the expenses linked to a budget.
 """
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import List, Optional
 
 from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
 from django.db.models.functions import Cast, Coalesce
 from graphql import GraphQLError
 
-from apps.budgets.models import Budget, BudgetAllocation, BudgetStatus
+from apps.budgets.models import Budget, BudgetAllocation, BudgetItem, BudgetStatus
 from apps.budgets.owner import BudgetOwner
 from apps.stores.models import Store
 
@@ -153,38 +155,106 @@ def validate_transaction_budget(owner: BudgetOwner, budget_id, item_id, action_d
 	return budget
 
 
-def set_allocations(budget: Budget, allocations) -> None:
-	"""Replace a budget's allocations with `allocations` = [(item_id, Decimal amount)].
+@dataclass
+class AllocationSpec:
+	"""One row of a budget: an existing item (`item_id`), or a new item (`name`).
+
+	New items only exist in this budget unless `recurring` is set, which makes them one
+	of the owner's recurring items (offered in future budgets). For one of this budget's
+	own items, `name` renames it and `recurring` promotes it."""
+	amount: Decimal
+	item_id: Optional[str] = None
+	name: Optional[str] = None
+	description: Optional[str] = None
+	recurring: bool = False
+
+
+def clean_item_name(name) -> str:
+	"""Item names are trimmed and inner spaces collapsed, so 'Car  fuel' and 'car fuel'
+	are recognised as the same name."""
+	text = ' '.join((name or '').split())
+	if not text:
+		raise GraphQLError("A budget item name can't be empty")
+	if len(text) > 100:
+		raise GraphQLError('A budget item name must be at most 100 characters')
+	return text
+
+
+def set_allocations(budget: Budget, allocations: List[AllocationSpec]) -> None:
+	"""Replace a budget's allocations with `allocations`.
 
 	Items already allocated keep their row (amount updated); others are added or removed.
-	Items that already have transactions in this budget can't be removed.
+	Rows without an item create a budget-only item. Budget-only items dropped from the
+	budget are deleted. Items that already have transactions in this budget can't be removed.
 	"""
 	ensure_editable(budget)
 	owner = owner_of(budget)
-	wanted = {}
-	for item_id, amount in allocations:
-		key = str(item_id)
-		if key in wanted:
-			raise GraphQLError('Each item can only appear once in a budget')
-		wanted[key] = amount
+	scoped = {str(i.id): i for i in BudgetItem.objects.filter(budget=budget)}
 	existing = {str(a.item_id): a for a in BudgetAllocation.objects.filter(
 		budget=budget).select_related('item')}
-	new_ids = set(wanted) - set(existing)
+
+	wanted = {}  # item id -> amount, for existing items
+	renames = {}  # scoped item id -> new name
+	promote = set()  # scoped item ids to make recurring
+	new_items = []  # (name, description, amount, recurring)
+	for spec in allocations:
+		if spec.item_id:
+			key = str(spec.item_id)
+			if key in wanted:
+				raise GraphQLError('Each item can only appear once in a budget')
+			wanted[key] = spec.amount
+			if spec.name is not None and key in scoped:
+				renames[key] = clean_item_name(spec.name)
+			if spec.recurring and key in scoped:
+				promote.add(key)
+		else:
+			new_items.append((
+				clean_item_name(spec.name), (spec.description or '').strip(), spec.amount,
+				spec.recurring))
+
+	new_ids = set(wanted) - set(existing) - set(scoped)
 	if new_ids:
 		usable = {str(i) for i in owner.usable_items().filter(id__in=new_ids).values_list('id', flat=True)}
 		if usable != new_ids:
 			raise GraphQLError('Invalid budget item')
-	if budget.status == BudgetStatus.ACTIVE and not wanted:
+	if budget.status == BudgetStatus.ACTIVE and not wanted and not new_items:
 		raise GraphQLError("An active budget needs at least one item")
+
+	# Names must be distinct within the budget, so expenses can be told apart
+	names = [renames.get(str(key)) or name for key, name in BudgetItem.objects.filter(
+		id__in=list(wanted)).values_list('id', 'name')]
+	seen = {}
+	for name in names + [name for name, _, _, _ in new_items]:
+		lower = name.lower()
+		if lower in seen:
+			raise GraphQLError(f"'{name}' appears twice in this budget")
+		seen[lower] = name
+
+	# A new or renamed item can't repeat a common item or one of the owner's items
+	renames = {key: name for key, name in renames.items() if name != scoped[key].name}
+	for key, name in renames.items():
+		if name.lower() != scoped[key].name.lower():
+			check_item_name(owner, name)
+	for name, _, _, _ in new_items:
+		check_item_name(owner, name)
+
 	removed = [existing[key] for key in set(existing) - set(wanted)]
 	used = {str(i) for i in Store.objects.filter(
 		budget=budget, item_id__in=[a.item_id for a in removed]).values_list('item_id', flat=True)}
 	if used:
-		names = ', '.join(sorted(existing[key].item.name for key in used))
-		raise GraphQLError(f"{names} already have transactions in this budget and can't be removed")
+		labels = ', '.join(sorted(existing[key].item.name for key in used))
+		raise GraphQLError(f"{labels} already have transactions in this budget and can't be removed")
 
 	BudgetAllocation.objects.filter(budget=budget).exclude(
 		item_id__in=list(wanted)).hard_delete()
+	_drop_scoped_items([item for key, item in scoped.items() if key not in wanted])
+	for key, name in renames.items():
+		item = scoped[key]
+		if item.name != name:
+			item.name = name
+			item.save(update_fields=['name', 'updated_at'])
+	for key in promote:
+		make_recurring(scoped[key], default_amount=wanted[key])
 	for key, amount in wanted.items():
 		if key in existing:
 			allocation = existing[key]
@@ -193,3 +263,77 @@ def set_allocations(budget: Budget, allocations) -> None:
 				allocation.save(update_fields=['amount'])
 		else:
 			BudgetAllocation.objects.create(budget=budget, item_id=key, amount=amount)
+	for name, description, amount, recurring in new_items:
+		item = owner.assign(BudgetItem(budget=budget, name=name, description=description))
+		if recurring:
+			item.budget = None
+			item.default_amount = amount
+		item.save()
+		BudgetAllocation.objects.create(budget=budget, item=item, amount=amount)
+
+
+def _drop_scoped_items(items) -> None:
+	"""Budget-only items no longer in their budget have no use left. Items still referenced
+	by a deleted transaction are soft-deleted (the FK protects them), the rest removed."""
+	for item in items:
+		if Store.all_objects.filter(item=item).exists():
+			item.delete()
+		else:
+			item.hard_delete()
+
+
+def copy_allocations(source: Budget, target: Budget) -> None:
+	"""Plan `target` like `source`: catalogue items the owner can still use, and fresh
+	copies of the source's budget-only items."""
+	usable = {str(i) for i in owner_of(target).usable_items().values_list('id', flat=True)}
+	specs = []
+	for allocation in source.allocations.select_related('item'):
+		item = allocation.item
+		if item.budget_id == source.id:
+			specs.append(AllocationSpec(
+				amount=allocation.amount, name=item.name, description=item.description))
+		elif str(item.id) in usable:
+			specs.append(AllocationSpec(amount=allocation.amount, item_id=str(item.id)))
+	set_allocations(target, specs)
+
+
+def check_item_name(owner: BudgetOwner, name: str, exclude_id=None) -> None:
+	"""Names are unique across the item kinds an owner plans with: a new or renamed item
+	(budget-only or recurring) can't repeat a common item or one of the owner's recurring
+	items, archived ones included. Budget-only items of other budgets don't count."""
+	common = BudgetItem.objects.filter(
+		user__isnull=True, household__isnull=True, is_active=True, name__iexact=name).first()
+	if common:
+		if owner.usable_items().filter(id=common.id).exists():
+			raise GraphQLError(f"'{common.name}' is a common item; pick it from the list")
+		raise GraphQLError(
+			f"'{common.name}' is a common item; switch it on in Settings, then pick it")
+	clash = owner.catalogue().filter(name__iexact=name).exclude(id=exclude_id).first()
+	if clash and clash.is_active:
+		raise GraphQLError(f"'{clash.name}' is already one of your items; pick it from the list")
+	if clash:
+		raise GraphQLError(
+			f"You have an archived item named '{clash.name}'. Restore it in Settings, or use "
+			"another name.")
+
+
+def make_recurring(item: BudgetItem, default_amount: Optional[Decimal] = None) -> BudgetItem:
+	"""Turn a budget-only item into one of the owner's recurring items, so future budgets
+	offer it too. It stays in the budget it was created in. `default_amount` (eg: the
+	amount planned in that budget) pre-fills future budgets."""
+	if not item.budget_id:
+		raise GraphQLError('This item is already offered in every budget')
+	check_item_name(owner_of(item.budget), item.name, exclude_id=item.id)
+	item.budget = None
+	fields = ['budget', 'updated_at']
+	if default_amount is not None:
+		item.default_amount = default_amount
+		fields.append('default_amount')
+	item.save(update_fields=fields)
+	return item
+
+
+def delete_budget_items(budget: Budget) -> None:
+	"""A deleted budget takes its budget-only items with it."""
+	for item in BudgetItem.objects.filter(budget=budget):
+		item.delete()

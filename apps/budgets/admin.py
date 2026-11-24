@@ -5,10 +5,11 @@ from apps.budgets.models import Budget, BudgetAllocation, BudgetItem, ItemActiva
 
 @admin.register(BudgetItem)
 class BudgetItemAdmin(admin.ModelAdmin):
-	list_display = ['name', 'user', 'household', 'default_amount', 'is_active']
-	list_filter = ['is_active', ('user', admin.EmptyFieldListFilter)]
+	list_display = ['name', 'kind', 'user', 'household', 'budget', 'default_amount', 'is_active']
+	list_filter = [
+		'is_active', ('user', admin.EmptyFieldListFilter), ('budget', admin.EmptyFieldListFilter)]
 	search_fields = ['name', 'user__email']
-	raw_id_fields = ['user', 'household']
+	raw_id_fields = ['user', 'household', 'budget']
 
 
 @admin.register(ItemActivation)

@@ -19,9 +19,10 @@ class BudgetQuery(graphene.ObjectType):
 		household_id=graphene.ID(),
 		include_disabled=graphene.Boolean(
 			default_value=False,
-			description='Settings view: also list archived own items and every system item, '
+			description='Settings view: also list archived recurring items and every system item, '
 			'with `enabled` showing whether the owner switched it on.'),
-		description='Items the owner can budget for and tag transactions with.',
+		description='The catalogue offered when planning a budget: recurring items and enabled '
+		'system items. Budget-only items are listed on their budget.',
 	)
 	system_budget_items = graphene.List(
 		graphene.NonNull(BudgetItemType), required=True,
@@ -48,7 +49,7 @@ class BudgetQuery(graphene.ObjectType):
 		if not include_disabled:
 			return list(owner.usable_items())
 
-		own = list(BudgetItem.objects.filter(owner.filter()))
+		own = list(owner.catalogue())
 		enabled_ids = set(
 			ItemActivation.objects.filter(owner.filter(), enabled=True).values_list('item_id', flat=True))
 		system = list(BudgetItem.objects.filter(

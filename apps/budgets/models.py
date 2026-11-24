@@ -1,9 +1,12 @@
 """
 Budgeting, revamped.
 
-- BudgetItem: the catalogue of things money is planned for ("Transport", "Rent").
-  System items (no owner) are managed by admins and enabled per owner through
-  ItemActivation; owners can also create their own items.
+- BudgetItem: the things money is planned for ("Transport", "Rent"). Three kinds:
+  1. system: no owner, managed by admins; each owner switches them on/off (ItemActivation),
+  2. recurring: created by an owner and offered in every budget they create,
+  3. budget: created while planning one budget and only part of that budget
+     (`budget` is set). Removing it from the budget deletes it.
+  System and recurring items form the catalogue offered when planning a budget.
 - Budget: a plan over any period (start_date..end_date), owned by a user or a household.
 - BudgetAllocation: how much a budget plans for one item.
 - Transactions (stores.Store) point at a BudgetItem. The budget a transaction counts
@@ -27,6 +30,15 @@ HOUSEHOLD_OWNED = Q(user__isnull=True, household__isnull=False)
 NO_OWNER = Q(user__isnull=True, household__isnull=True)
 
 
+CATALOGUE = Q(budget__isnull=True)
+
+
+class BudgetItemKind(models.TextChoices):
+	SYSTEM = 'system', 'System'
+	RECURRING = 'recurring', 'Recurring'
+	BUDGET = 'budget', 'Budget only'
+
+
 class BudgetStatus(models.TextChoices):
 	DRAFT = 'draft', 'Draft'
 	ACTIVE = 'active', 'Active'
@@ -34,7 +46,8 @@ class BudgetStatus(models.TextChoices):
 
 
 class BudgetItem(BaseModel):
-	"""A budget item: system-wide (no owner), or owned by a user or a household."""
+	"""A budget item: system-wide (no owner), owned by a user or a household (recurring),
+	or owned and scoped to a single budget."""
 	name = models.CharField(max_length=100)
 	description = models.TextField(blank=True, default='')
 	default_amount = models.DecimalField(
@@ -46,6 +59,9 @@ class BudgetItem(BaseModel):
 	household = models.ForeignKey(
 		Household, null=True, blank=True, related_name='budget_catalog_items',
 		on_delete=models.PROTECT)
+	budget = models.ForeignKey(
+		'Budget', null=True, blank=True, related_name='scoped_items', on_delete=models.CASCADE,
+		help_text='Set for items that only exist in this budget.')
 
 	class Meta:
 		db_table = 'budgets_item'
@@ -53,19 +69,32 @@ class BudgetItem(BaseModel):
 		constraints = [
 			models.CheckConstraint(
 				condition=USER_OWNED | HOUSEHOLD_OWNED | NO_OWNER, name='budget_item_at_most_one_owner'),
+			models.CheckConstraint(
+				condition=CATALOGUE | ~NO_OWNER, name='budget_item_scoped_has_owner'),
 			models.UniqueConstraint(
-				Lower('name'), 'user', condition=ALIVE & USER_OWNED,
+				Lower('name'), 'user', condition=ALIVE & USER_OWNED & CATALOGUE,
 				name='budget_item_unique_name_per_user'),
 			models.UniqueConstraint(
-				Lower('name'), 'household', condition=ALIVE & HOUSEHOLD_OWNED,
+				Lower('name'), 'household', condition=ALIVE & HOUSEHOLD_OWNED & CATALOGUE,
 				name='budget_item_unique_name_per_household'),
 			models.UniqueConstraint(
 				Lower('name'), condition=ALIVE & NO_OWNER, name='budget_item_unique_system_name'),
+			models.UniqueConstraint(
+				Lower('name'), 'budget', condition=ALIVE & ~CATALOGUE,
+				name='budget_item_unique_name_per_budget'),
 		]
 
 	@property
 	def is_system(self):
 		return self.user_id is None and self.household_id is None
+
+	@property
+	def kind(self) -> str:
+		if self.budget_id:
+			return BudgetItemKind.BUDGET
+		if self.is_system:
+			return BudgetItemKind.SYSTEM
+		return BudgetItemKind.RECURRING
 
 	def __str__(self):
 		return self.name

@@ -11,13 +11,22 @@ from apps.budgets.schema.helpers import (
 )
 from apps.budgets.schema.types import AllocationInput, BudgetItemType, BudgetType
 from apps.budgets.services import (
-	change_status, ensure_editable, set_allocations, validate_budget,
+	AllocationSpec, change_status, check_item_name, clean_item_name, copy_allocations,
+	delete_budget_items, ensure_editable, make_recurring, owner_of, set_allocations,
+	validate_budget,
 )
 from apps.stores.models import Store
 
 
 def _allocations(raw):
-	return [(a.item_id, to_money(a.amount)) for a in (raw or [])]
+	specs = []
+	for row in raw or []:
+		if not row.item_id and row.name is None:
+			raise GraphQLError('Each budget row needs an item or a name')
+		specs.append(AllocationSpec(
+			amount=to_money(row.amount), item_id=row.item_id, name=row.name,
+			description=row.description, recurring=bool(row.recurring)))
+	return specs
 
 
 # --- budget items -------------------------------------------------------------------
@@ -40,7 +49,7 @@ class CreateBudgetItem(graphene.Mutation):
 	def mutate(self, info, name, description=None, default_amount=None, is_system=False,
 			household_id=None):
 		user = info.context.user
-		name = clean_text(name, 'name', max_length=100)
+		name = clean_item_name(name)
 		if is_system:
 			if not user.is_superuser:
 				raise GraphQLError('Only administrators can create system budget items')
@@ -48,7 +57,7 @@ class CreateBudgetItem(graphene.Mutation):
 			item = BudgetItem()
 		else:
 			owner = resolve_owner(user, household_id)
-			scope = BudgetItem.objects.filter(owner.filter())
+			scope = owner.catalogue()
 			item = owner.assign(BudgetItem())
 
 		if not is_system:
@@ -87,12 +96,27 @@ class UpdateBudgetItem(graphene.Mutation):
 	@login_required
 	def mutate(self, info, id, household_id=None, **fields):
 		item = get_editable_item(info.context.user, id, household_id)
+		if item.budget_id:
+			ensure_editable(item.budget)
+			if fields.get('is_active') is not None or fields.get('default_amount') is not None:
+				raise GraphQLError(
+					'This item only exists in one budget; remove it from the budget instead')
 		if fields.get('name') is not None:
-			name = clean_text(fields['name'], 'name', max_length=100)
-			duplicate = BudgetItem.objects.filter(
-				user=item.user, household=item.household, name__iexact=name).exclude(id=item.id)
-			if duplicate.exists():
-				raise GraphQLError(f"The budget item '{name}' already exists")
+			name = clean_item_name(fields['name'])
+			if item.is_system:
+				duplicate = BudgetItem.objects.filter(
+					user__isnull=True, household__isnull=True, name__iexact=name).exclude(id=item.id)
+				if duplicate.exists():
+					raise GraphQLError(f"The budget item '{name}' already exists")
+			elif name.lower() != item.name.lower():
+				owner = owner_of(item.budget) if item.budget_id else resolve_owner(
+					info.context.user, household_id)
+				check_item_name(owner, name, exclude_id=item.id)
+				# Budget-only items must also differ from every item planned in their budget
+				if item.budget_id and BudgetItem.objects.filter(
+						allocations__budget=item.budget, allocations__deleted_at__isnull=True,
+						name__iexact=name).exclude(id=item.id).exists():
+					raise GraphQLError(f"'{name}' is already in this budget")
 			item.name = name
 		if fields.get('description') is not None:
 			item.description = clean_text(fields['description'], 'description', required=False)
@@ -117,6 +141,8 @@ class DeleteBudgetItem(graphene.Mutation):
 	@login_required
 	def mutate(self, info, id, household_id=None):
 		item = get_editable_item(info.context.user, id, household_id)
+		if item.budget_id:
+			raise GraphQLError('This item only exists in one budget; remove it from the budget instead')
 		in_use = item.allocations.exists() or Store.all_objects.filter(item=item).exists()
 		if in_use:
 			item.is_active = False
@@ -152,6 +178,23 @@ class SetSystemItemEnabled(graphene.Mutation):
 		item.enabled = enabled
 		return SetSystemItemEnabled(
 			message='Enabled' if enabled else 'Disabled', item=item)
+
+
+class MakeBudgetItemRecurring(graphene.Mutation):
+	"""Keep a budget-only item for future budgets: it becomes a recurring item."""
+	message = graphene.String()
+	item = graphene.Field(BudgetItemType)
+
+	class Arguments:
+		id = graphene.ID(required=True)
+		household_id = graphene.ID()
+
+	@login_required
+	def mutate(self, info, id, household_id=None):
+		item = get_editable_item(info.context.user, id, household_id)
+		make_recurring(item)
+		return MakeBudgetItemRecurring(
+			message=f"'{item.name}' will be offered in your future budgets", item=item)
 
 
 # --- budgets ------------------------------------------------------------------------
@@ -255,7 +298,8 @@ class SetBudgetStatus(graphene.Mutation):
 
 class CopyBudget(graphene.Mutation):
 	"""Start a new draft budget for another period with the same items and amounts.
-	Items the owner can no longer use are left out."""
+	Budget-only items are copied into the new budget; catalogue items the owner can no
+	longer use are left out."""
 	message = graphene.String()
 	budget = graphene.Field(BudgetType)
 
@@ -271,15 +315,13 @@ class CopyBudget(graphene.Mutation):
 		user = info.context.user
 		source = get_owned_budget(user, id, household_id)
 		owner = resolve_owner(user, household_id)
-		usable = set(owner.usable_items().values_list('id', flat=True))
 		budget = owner.assign(Budget(
 			name=clean_text(name, 'name', max_length=100), description=source.description,
 			start_date=start_date, end_date=end_date, created_by=user))
 		with transaction.atomic():
 			validate_budget(budget)
 			budget.save()
-			set_allocations(budget, [
-				(a.item_id, a.amount) for a in source.allocations.all() if a.item_id in usable])
+			copy_allocations(source, budget)
 		return CopyBudget(message='Successfully copied', budget=budget)
 
 
@@ -297,7 +339,9 @@ class DeleteBudget(graphene.Mutation):
 		if linked:
 			raise GraphQLError(
 				f'This budget has {linked} transaction(s) and can\'t be deleted; close it instead')
-		budget.delete()
+		with transaction.atomic():
+			delete_budget_items(budget)
+			budget.delete()
 		return DeleteBudget(message='Successfully deleted')
 
 
@@ -306,6 +350,7 @@ class BudgetMutations(graphene.ObjectType):
 	update_budget_item = UpdateBudgetItem.Field()
 	delete_budget_item = DeleteBudgetItem.Field()
 	set_system_item_enabled = SetSystemItemEnabled.Field()
+	make_budget_item_recurring = MakeBudgetItemRecurring.Field()
 	create_budget = CreateBudget.Field()
 	update_budget = UpdateBudget.Field()
 	set_budget_allocations = SetBudgetAllocations.Field()

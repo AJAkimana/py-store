@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from itertools import count
 
@@ -8,11 +8,13 @@ from django.test import TestCase
 from graphql import GraphQLError
 
 from apps.budgeting import models as old
-from apps.budgets.legacy import link_transactions_to_budgets, migrate_legacy_budgeting
+from apps.budgets.legacy import (
+	link_transactions_to_budgets, migrate_legacy_budgeting, scope_legacy_budget_items,
+)
 from apps.budgets.models import Budget, BudgetAllocation, BudgetItem, BudgetStatus, ItemActivation
 from apps.budgets.owner import BudgetOwner, resolve_owner
 from apps.budgets.services import (
-	active_budgets, allocations_with_spending, budget_totals, change_status, set_allocations,
+	AllocationSpec, active_budgets, allocations_with_spending, budget_totals, change_status, set_allocations,
 	validate_budget,
 )
 from apps.households.models import Household
@@ -76,6 +78,14 @@ class ConstraintTests(TestCase):
 		BudgetItem.objects.create(name='Transport', user=make_user())
 		BudgetItem.objects.create(name='Transport')  # system
 		self.assertViolates(lambda: BudgetItem.objects.create(name='TRANSPORT'))
+
+	def test_budget_only_items_have_their_own_namespace(self):
+		budget = make_budget(self.user, date(2026, 11, 1), date(2026, 11, 30))
+		BudgetItem.objects.create(name='Gifts', user=self.user)
+		BudgetItem.objects.create(name='Gifts', user=self.user, budget=budget)  # no clash with recurring
+		self.assertViolates(
+			lambda: BudgetItem.objects.create(name='gifts', user=self.user, budget=budget))
+		self.assertViolates(lambda: BudgetItem.objects.create(name='Orphan', budget=budget))
 
 	def test_soft_deleted_item_frees_the_name(self):
 		item = BudgetItem.objects.create(name='Rent', user=self.user)
@@ -166,8 +176,8 @@ class SpendingTests(TestCase):
 	def test_items_with_transactions_cannot_be_removed(self):
 		make_store(self.user, 6000, date(2026, 11, 14), self.transport, budget=self.budget)
 		with self.assertRaisesMessage(GraphQLError, 'Transport'):
-			set_allocations(self.budget, [(self.rent.id, Decimal('1'))])
-		set_allocations(self.budget, [(self.transport.id, Decimal('70000'))])  # drop rent
+			set_allocations(self.budget, [AllocationSpec(Decimal('1'), self.rent.id)])
+		set_allocations(self.budget, [AllocationSpec(Decimal('70000'), self.transport.id)])  # drop rent
 		self.assertEqual(self.budget.allocations.count(), 1)
 
 	def test_dates_cannot_exclude_linked_transactions(self):
@@ -339,3 +349,78 @@ class LegacyMigrationTests(TestCase):
 		past = Budget.objects.get(id=self.past.id)
 		self.assertEqual({a.item.name: a.spent for a in allocations_with_spending(past)}['Gym'],
 			Decimal('15000'))
+
+
+class ScopeLegacyItemsTests(LegacyMigrationTests):
+	"""0005: items inside old budgets become budget-only items; the catalogue stays."""
+
+	def setUp(self):
+		super().setUp()
+		# Used after the revamp: a new item added to an old budget, and a new budget
+		# planned with the superadmin's recurring item.
+		self.later = BudgetItem.objects.create(name='Savings', user=self.user)
+		BudgetAllocation.objects.create(budget_id=self.draft.id, item=self.later, amount=5)
+		netflix = BudgetItem.objects.get(name='Netflix')
+		self.new_budget = make_budget(self.admin, date(2027, 1, 1), date(2027, 1, 31))
+		BudgetAllocation.objects.create(budget=self.new_budget, item=netflix, amount=12000)
+		cutoff = self.later.created_at
+		BudgetItem.objects.filter(id=self.u_rent.id).update(name='House rent')  # renamed since
+		BudgetItem.objects.filter(id=self.later.id).update(created_at=cutoff + timedelta(seconds=1))
+		scope_legacy_budget_items(django_apps, created_before=cutoff, log=lambda *_: None)
+
+	def rows(self, budget_id):
+		return {a.item.name: (a.item.budget_id, a.amount)
+			for a in BudgetAllocation.objects.filter(budget=budget_id).select_related('item')}
+
+	def test_items_in_old_budgets_become_budget_only(self):
+		current = self.rows(self.current.id)
+		self.assertEqual(current, {
+			'Transport': (self.current.id, Decimal('50000')),
+			'House rent': (self.current.id, Decimal('200000')),
+			'Gym': (self.current.id, Decimal('1000')),
+		})
+		past = self.rows(self.past.id)
+		self.assertEqual({k: v[0] for k, v in past.items()}, {
+			'Gym': self.past.id, 'Transport': self.past.id, 'Electricity': self.past.id})
+
+	def test_catalogue_items_stay(self):
+		self.assertTrue(BudgetItem.objects.get(id=self.sys_transport.id).is_system)
+		self.assertEqual(BudgetItem.objects.get(id=self.u_rent.id).kind, 'recurring')
+		self.assertFalse(BudgetAllocation.objects.filter(item_id=self.u_rent.id).exists())
+		self.assertEqual(BudgetItem.objects.get(name='Netflix', budget__isnull=True).user, self.admin)
+		owner = BudgetOwner(user=self.user)
+		self.assertEqual(
+			set(owner.usable_items().values_list('name', flat=True)),
+			{'Transport', 'House rent', 'Electricity', 'Savings'})  # Savings: made after the revamp
+
+	def test_items_added_after_the_revamp_are_kept(self):
+		self.assertEqual(self.rows(self.draft.id), {'Savings': (None, Decimal('5'))})
+		self.assertEqual(self.rows(self.new_budget.id), {'Netflix': (None, Decimal('12000'))})
+
+	def test_unused_archived_items_are_removed(self):
+		self.assertFalse(BudgetItem.all_objects.filter(
+			user=self.user, name='Gym', budget__isnull=True, is_active=False).exists())
+
+	def test_transactions_follow_their_items(self):
+		self.refresh_stores()
+		self.assertEqual(self.s_transport.item.budget_id, self.current.id)
+		self.assertEqual(self.s_transport.budget_id, self.current.id)
+		self.assertEqual((self.s_gym.item.budget_id, self.s_gym.budget_id), (self.past.id, self.past.id))
+		self.assertEqual((self.s_netflix.item.name, self.s_netflix.item.budget_id), ('Netflix', None))
+
+	def test_spending_after_migration(self):
+		budget = Budget.objects.get(id=self.current.id)
+		rows = {a.item.name: a.spent for a in allocations_with_spending(budget)}
+		self.assertEqual(rows['Transport'], Decimal('6000'))
+
+	def test_runs_twice_without_changes(self):
+		before = BudgetItem.all_objects.count()
+		scope_legacy_budget_items(
+			django_apps, created_before=self.later.created_at, log=lambda *_: None)
+		self.assertEqual(BudgetItem.all_objects.count(), before)
+
+	# Inherited checks that describe the state before 0005
+	test_items_in_budgets_become_allocations = None
+	test_items_only_known_from_old_budgets_are_archived = None
+	test_transactions_keep_their_budget_and_item = None
+	test_used_system_items_are_enabled_for_the_user = None

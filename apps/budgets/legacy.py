@@ -20,10 +20,15 @@ Mapping
                               up in new budgets or transactions.
 - Store.budget_item        -> Store.item here, then Store.budget in migration 0003 (exactly
                               the old item's budget), so every transaction keeps its link.
+
+Migration 0005 (scope_legacy_budget_items) then turns the items inside old budgets into
+budget-only items of those budgets; lines and recurring items stay in the catalogue.
 """
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
+
+from django.db.models import F
 
 
 def _clean_name(name):
@@ -270,3 +275,76 @@ def undo_legacy_budgeting(apps, schema_editor=None):
 	apps.get_model('stores', 'Store')._base_manager.update(item=None)
 	for model in ('BudgetAllocation', 'ItemActivation', 'Budget', 'BudgetItem'):
 		apps.get_model('budgets', model)._base_manager.all().delete()
+
+
+def _legacy_copy_time(schema_editor):
+	"""When 0002 copied the legacy data: items created later are the users' own."""
+	from django.utils import timezone
+
+	if schema_editor is not None:
+		with schema_editor.connection.cursor() as cursor:
+			cursor.execute(
+				"SELECT applied FROM django_migrations WHERE app = 'budgets' "
+				"AND name = '0002_copy_legacy_budgeting'")
+			row = cursor.fetchone()
+			if row:
+				return row[0]
+	return timezone.now()
+
+
+def scope_legacy_budget_items(apps, schema_editor=None, created_before=None, log=print):
+	"""Old items inside a budget become budget-only items of that budget (0004).
+
+	0002 pointed the allocations of copied budgets at catalogue items (the line's item, an
+	item with the same name, or an archived item). Each of those allocations now gets its
+	own budget-only item (named as the item is now), and the budget's transactions follow
+	it. Catalogue items stay: lines are system/user items, old items without a budget are
+	the superadmin's items. Allocations made after the copy (`created_before`) are the
+	users' own choices and kept.
+	Archived items 0002 made only to label old budgets are removed once unused.
+	"""
+	Item = apps.get_model('budgets', 'BudgetItem')
+	Budget = apps.get_model('budgets', 'Budget')
+	Allocation = apps.get_model('budgets', 'BudgetAllocation')
+	Store = apps.get_model('stores', 'Store')
+	OldBudget = apps.get_model('budgeting', 'Budget')
+	cutoff = created_before or _legacy_copy_time(schema_editor)
+	legacy_ids = list(OldBudget._base_manager.values_list('id', flat=True))
+
+	emptied = set()
+	scoped_count = 0
+	budgets = Budget._base_manager.filter(id__in=legacy_ids).order_by('start_date')
+	for budget in budgets:
+		scoped = {}  # lower name -> budget-only item
+		# Rows 0002 made from the old items; rows added since are the user's own choice.
+		# Items may have been renamed since, so rows are matched by when they were made.
+		allocations = Allocation._base_manager.filter(
+			budget=budget, deleted_at__isnull=True, item__budget__isnull=True,
+			created_at__lte=cutoff).select_related('item').order_by('created_at')
+		for allocation in allocations:
+			old_item = allocation.item
+			key = old_item.name.lower()
+			item = scoped.get(key)
+			if item is None:
+				item = Item._base_manager.create(
+					name=old_item.name, description=old_item.description, budget=budget,
+					user_id=budget.user_id, household_id=budget.household_id,
+					deleted_at=budget.deleted_at)
+				scoped[key] = item
+				Allocation._base_manager.filter(id=allocation.id).update(item=item)
+			else:  # two old items with the same name: one row, amounts summed
+				Allocation._base_manager.filter(budget=budget, item=item).update(
+					amount=F('amount') + allocation.amount)
+				Allocation._base_manager.filter(id=allocation.id).delete()
+			Store._base_manager.filter(budget=budget, item=old_item).update(item=item)
+			emptied.add(old_item.id)
+		scoped_count += len(scoped)
+
+	removed = 0
+	for item in Item._base_manager.filter(id__in=emptied, is_active=False, budget__isnull=True):
+		if not (Allocation._base_manager.filter(item=item).exists()
+				or Store._base_manager.filter(item=item).exists()):
+			Item._base_manager.filter(id=item.id).delete()  # a real delete, also with live models
+			removed += 1
+	log(f'  budgets: {scoped_count} budget-only item(s) for {budgets.count()} legacy budget(s); '
+		f'removed {removed} unused archived item(s)')

@@ -34,3 +34,36 @@ class Facility(BaseModel):
 	class Meta:
 		db_table = 'facilities'
 		ordering = ['-created_at']
+
+
+class JobRunStatus(models.TextChoices):
+	RUNNING = 'running', 'Running'
+	SUCCEEDED = 'succeeded', 'Succeeded'
+	FAILED = 'failed', 'Failed'
+
+
+class JobRunTrigger(models.TextChoices):
+	SCHEDULE = 'schedule', 'Schedule'
+	MANUAL = 'manual', 'Manual'
+
+
+class JobRun(BaseModel):
+	"""One run of a scheduled job (apps/manage_system/jobs.py), from cron or started by an
+	administrator, with what it printed. Lets administrators check the jobs really run."""
+	job = models.CharField(max_length=50)
+	status = models.CharField(max_length=10, choices=JobRunStatus.choices, default=JobRunStatus.RUNNING)
+	trigger = models.CharField(max_length=10, choices=JobRunTrigger.choices)
+	triggered_by = models.ForeignKey(
+		'users.User', null=True, blank=True, related_name='+', on_delete=models.SET_NULL)
+	options = models.JSONField(default=dict, blank=True)
+	started_at = models.DateTimeField()
+	finished_at = models.DateTimeField(null=True, blank=True)
+	output = models.TextField(blank=True, default='')
+
+	class Meta:
+		db_table = 'job_runs'
+		ordering = ['-started_at']
+		indexes = [models.Index(fields=['job', '-started_at'], name='job_run_latest')]
+
+	def __str__(self):
+		return f'{self.job} {self.status} at {self.started_at:%Y-%m-%d %H:%M}'

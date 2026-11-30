@@ -104,5 +104,11 @@ jobs:
             .venv/bin/python manage.py migrate --noinput
             .venv/bin/python manage.py collectstatic --noinput
 
+            # Register settings.CRONJOBS in the deploy user's crontab. `add` first removes this
+            # project's old entries, so changed or deleted jobs don't linger. Jobs run with
+            # .venv's python and read app.env themselves (settings load it).
+            .venv/bin/python manage.py crontab add
+            .venv/bin/python manage.py crontab show
+
             sudo systemctl restart "$SERVICE_NAME"
             echo "Deployed successfully $(git rev-parse --short HEAD)"

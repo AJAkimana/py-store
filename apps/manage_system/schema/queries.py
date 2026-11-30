@@ -4,9 +4,10 @@ from graphql import GraphQLError
 from graphql_jwt.decorators import login_required, superuser_required
 
 from app_utils.helpers import paginate_data, PAGINATION_DEFAULT
-from app_utils.model_types.manager import ConvertedCurrencyType, DbBackupType
+from app_utils.model_types.manager import ConvertedCurrencyType, DbBackupType, JobRunType, ScheduledJobType
 from app_utils.model_types.store import SalaryPaginatorType
-from apps.manage_system.models import Salary
+from apps.manage_system.jobs import JOBS, running_run
+from apps.manage_system.models import JobRun, Salary
 from apps.stores.models import Store
 
 
@@ -25,8 +26,28 @@ class ManageSystemQuery(graphene.ObjectType):
         targets=graphene.List(graphene.String),
         period=graphene.String()
     )
+    scheduled_jobs = graphene.List(graphene.NonNull(ScheduledJobType), required=True)
+    job_runs = graphene.List(
+        graphene.NonNull(JobRunType), required=True, job=graphene.String(required=True),
+        limit=graphene.Int(default_value=20))
 
-    @login_required
+    @superuser_required
+    def resolve_scheduled_jobs(self, info, **kwargs):
+        jobs = []
+        for job in JOBS.values():
+            jobs.append(ScheduledJobType(
+                key=job.key, label=job.label, description=job.description, schedule=job.schedule,
+                sends_email=job.sends_email,
+                last_run=JobRun.objects.filter(job=job.key).select_related('triggered_by').first(),
+                is_running=running_run(job.key) is not None,
+            ))
+        return jobs
+
+    @superuser_required
+    def resolve_job_runs(self, info, job, limit=20, **kwargs):
+        return JobRun.objects.filter(job=job).select_related('triggered_by')[:max(1, min(limit, 100))]
+
+    @superuser_required
     def resolve_db_backup(self, info, **kwargs):
         try:
             call_command('dbbackup')

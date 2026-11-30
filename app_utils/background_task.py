@@ -1,41 +1,37 @@
-from django.core.management import call_command
+"""
+Entry points for cron (settings.CRONJOBS). The jobs themselves, and their run history, live in
+apps/manage_system/jobs.py; administrators can also start them from the Scheduled jobs page.
+Imports are inside the functions because settings import this module before apps load.
+"""
+# pylint: disable=import-outside-toplevel
 from django.utils.timezone import localdate
 
 
 def backup_filename():
-	try:
-		print({'message': 'Db backup starting...'})
-		call_command('dbbackup')
-		print({'message': 'Db backed up'})
-	except Exception as error:  # pylint: disable=broad-exception-caught  # cron job
-		print('Error backing up')
-		print(error)
+	"""Weekly database backup (the name is kept so the registered crontab line stays valid)."""
+	from apps.manage_system.jobs import run_job
+
+	run_job('db_backup')
 
 
-def send_summary(period: str, is_manual=False):
-	"""Send the 'weekly', 'monthly' or 'yearly' summary. The cron job runs daily; the summary
-	only goes out on the last day of its period (Sunday, month end, December 31st)."""
-	# pylint: disable-next=import-outside-toplevel  # settings import this module before apps load
+def send_summary(period: str):
+	"""The cron job runs daily for monthly summaries; a summary only goes out on the last day
+	of its period (Sunday, month end, December 31st)."""
+	from apps.manage_system.jobs import run_job
 	from apps.stores.summary import is_period_end
 
-	if not (is_manual or is_period_end(period, localdate())):
-		return
-	try:
-		print({'message': f'Start sending {period} report...'})
-		call_command('send_transaction_report', '-t', period)
-		print({'message': f'{period.capitalize()} report sent'})
-	except Exception as error:  # pylint: disable=broad-exception-caught  # cron job
-		print(f'Error sending {period} summary')
-		print(error)
+	today = localdate()
+	if is_period_end(period, today):
+		run_job(f'{period}_summary', date=today.isoformat())
 
 
-def send_weekly_summary(is_manual=False):
-	send_summary('weekly', is_manual)
+def send_weekly_summary():
+	send_summary('weekly')
 
 
-def send_monthly_summary(is_manual=False):
-	send_summary('monthly', is_manual)
+def send_monthly_summary():
+	send_summary('monthly')
 
 
-def send_yearly_summary(is_manual=False):
-	send_summary('yearly', is_manual)
+def send_yearly_summary():
+	send_summary('yearly')

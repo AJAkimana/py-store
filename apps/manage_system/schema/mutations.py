@@ -1,10 +1,13 @@
 import graphene
 from graphql import GraphQLError
+from graphql_jwt.decorators import superuser_required
 from ipware import get_client_ip
 from django.contrib.gis.geoip2 import GeoIP2
 
 from app_utils.helpers import calculate_percent, calculate_tax, calculate_gross_salary
+from app_utils.model_types.manager import JobRunType
 from app_utils.model_types.store import SalaryType, FacilityType
+from apps.manage_system.jobs import start_job
 from apps.manage_system.models import Salary
 
 
@@ -62,5 +65,26 @@ class CalculateSalary(graphene.Mutation):
 		return CalculateSalary(message='Successful', salary=salary)
 
 
+class RunScheduledJob(graphene.Mutation):
+	"""Start a scheduled job now (administrators). It runs in the background; poll
+	scheduledJobs or jobRuns for the result."""
+	message = graphene.String()
+	run = graphene.Field(JobRunType)
+
+	class Arguments:
+		job = graphene.String(required=True)
+		only_me = graphene.Boolean(
+			default_value=False, description='Summaries: email only the administrator, as a test')
+
+	@superuser_required
+	def mutate(self, info, job, only_me=False):
+		try:
+			run = start_job(job, info.context.user, only_me=only_me)
+		except ValueError as error:
+			raise GraphQLError(str(error)) from error
+		return RunScheduledJob(message='Job started', run=run)
+
+
 class ManageSystemMutations(graphene.ObjectType):
 	calculate_salary = CalculateSalary.Field()
+	run_scheduled_job = RunScheduledJob.Field()

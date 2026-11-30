@@ -138,20 +138,34 @@ class UserSettings(BaseModel):
 	"""
 	user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="settings")
 
-	# Notifications
+	# Notifications. Defaults are what a user sees before they ever save their settings.
+	# email_notifications is the master switch: with it off, no summary or alert is emailed
+	# (security emails such as sign-in codes are always sent).
 	email_notifications = models.BooleanField(
-		default=False,
-		help_text="Get updates and alerts via email.",
+		default=True,
+		help_text="Get updates and alerts via email. Turning this off stops all summaries and alerts.",
+	)
+	weekly_summary = models.BooleanField(
+		default=True,
+		help_text="Get a summary of your transactions every Sunday evening.",
+	)
+	monthly_summary = models.BooleanField(
+		default=True,
+		help_text="Get a summary of your transactions on the last day of each month.",
+	)
+	yearly_summary = models.BooleanField(
+		default=True,
+		help_text="Get a review of your year on December 31st.",
 	)
 	push_notifications = models.BooleanField(
-		default=False,
+		default=True,
 		help_text="Get browser notifications for important updates.",
 	)
 
 	# Budget alerts
 	budget_alerts_enabled = models.BooleanField(
-		default=False,
-		help_text="Get notified when approaching budget limits.",
+		default=True,
+		help_text="Get an email when an active budget, or one of its items, reaches your threshold or goes over.",
 	)
 	budget_alert_threshold = models.PositiveSmallIntegerField(
 		default=80,
@@ -195,6 +209,24 @@ class UserSettings(BaseModel):
 
 	def __str__(self) -> str:
 		return f"Settings for {self.user}"
+
+	SUMMARY_FIELDS = {'weekly': 'weekly_summary', 'monthly': 'monthly_summary', 'yearly': 'yearly_summary'}
+
+	@classmethod
+	def for_user(cls, user) -> 'UserSettings':
+		"""The user's saved settings, or unsaved defaults when they never saved any."""
+		try:
+			return user.settings
+		except cls.DoesNotExist:
+			return cls(user=user)
+
+	def wants_summary(self, period: str) -> bool:
+		"""Whether to email the 'weekly', 'monthly' or 'yearly' transaction summary."""
+		return self.email_notifications and getattr(self, self.SUMMARY_FIELDS[period])
+
+	@property
+	def wants_budget_alerts(self) -> bool:
+		return self.email_notifications and self.budget_alerts_enabled
 
 
 class MfaMethod(models.TextChoices):

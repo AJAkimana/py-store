@@ -1,7 +1,5 @@
-import calendar
-
 from django.core.management import call_command
-from django.utils.timezone import now
+from django.utils.timezone import localdate
 
 
 def backup_filename():
@@ -14,25 +12,30 @@ def backup_filename():
 		print(error)
 
 
-def send_weekly_summary():
+def send_summary(period: str, is_manual=False):
+	"""Send the 'weekly', 'monthly' or 'yearly' summary. The cron job runs daily; the summary
+	only goes out on the last day of its period (Sunday, month end, December 31st)."""
+	# pylint: disable-next=import-outside-toplevel  # settings import this module before apps load
+	from apps.stores.summary import is_period_end
+
+	if not (is_manual or is_period_end(period, localdate())):
+		return
 	try:
-		print({'message': 'Start sending weekly report...'})
-		call_command('send_transaction_report', "-t", "weekly")
-		print({'message': 'Weekly report Sent...'})
+		print({'message': f'Start sending {period} report...'})
+		call_command('send_transaction_report', '-t', period)
+		print({'message': f'{period.capitalize()} report sent'})
 	except Exception as error:  # pylint: disable=broad-exception-caught  # cron job
-		print('Error sending summary')
+		print(f'Error sending {period} summary')
 		print(error)
 
 
-def send_monthly_summary(is_manual=False):
-	today = now().date()
-	last_day = calendar.monthrange(today.year, today.month)[1]  # Get last day of the month
+def send_weekly_summary(is_manual=False):
+	send_summary('weekly', is_manual)
 
-	if today.day == last_day or is_manual:
-		try:
-			print({'message': 'Start sending monthly report...'})
-			call_command('send_transaction_report', "-t", "monthly")
-			print({'message': 'Monthly report Sent...'})
-		except Exception as error:  # pylint: disable=broad-exception-caught  # cron job
-			print('Error sending summary')
-			print(error)
+
+def send_monthly_summary(is_manual=False):
+	send_summary('monthly', is_manual)
+
+
+def send_yearly_summary(is_manual=False):
+	send_summary('yearly', is_manual)

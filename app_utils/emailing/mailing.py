@@ -134,22 +134,42 @@ def email_details(rows: list) -> str:
 		</table>"""
 
 
+POSITIVE = '#16a34a'
+NEGATIVE = '#dc2626'
+WARNING = '#d97706'
+
+
 def email_stats(stats: list) -> str:
-	"""A row of headline figures, e.g. [('Spent', '120,000'), ('Earned', '300,000')]."""
+	"""A row of headline figures, e.g. [('Spent', '120,000'), ('Earned', '300,000', POSITIVE)].
+	An optional third value colours the figure."""
 	width = f'{100 // max(len(stats), 1)}%'
 	cells = ''.join(f"""
-				<td width="{width}" style="padding:4px;">
+				<td width="{width}" valign="top" style="padding:4px;">
 					<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 						<tr><td style="background:{SURFACE}; border:1px solid {BORDER}; border-radius:10px; padding:14px 16px;">
-							<div style="font-size:12px; text-transform:uppercase; letter-spacing:0.5px; color:{MUTED};">{label}</div>
-							<div style="margin-top:4px; font-size:20px; font-weight:700; color:{INK};">{value}</div>
+							<div style="font-size:12px; text-transform:uppercase; letter-spacing:0.5px; color:{MUTED};">{stat[0]}</div>
+							<div style="margin-top:4px; font-size:20px; font-weight:700; white-space:nowrap; color:{stat[2] if len(stat) > 2 else INK};">{stat[1]}</div>
 						</td></tr>
 					</table>
-				</td>""" for label, value in stats)
+				</td>""" for stat in stats)
 	return f"""
 		<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;">
 			<tr>{cells}</tr>
 		</table>"""
+
+
+def email_bar(percent: float, color: str = PRIMARY, height: int = 8) -> str:
+	"""A horizontal progress bar (0–100%), built from tables so Outlook draws it too."""
+	filled = max(0, min(100, round(percent)))
+	fill = (f'<td width="{filled}%" bgcolor="{color}" style="background:{color}; height:{height}px; '
+		f'border-radius:{height // 2}px; font-size:0; line-height:0;">&nbsp;</td>') if filled else ''
+	rest = (f'<td width="{100 - filled}%" style="height:{height}px; font-size:0; line-height:0;">&nbsp;</td>'
+		if filled < 100 else '')
+	return f"""<!--text-skip-->
+		<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+			style="background:{BORDER}; border-radius:{height // 2}px; border-collapse:separate;">
+			<tr>{fill}{rest}</tr>
+		</table><!--/text-skip-->"""
 
 
 def email_table(headers: list, rows: list, align: list = None) -> str:

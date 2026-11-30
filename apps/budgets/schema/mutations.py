@@ -4,6 +4,7 @@ from django.db import transaction
 from graphql import GraphQLError
 from graphql_jwt.decorators import login_required
 
+from apps.budgets.alerts import check_budget_alerts
 from apps.budgets.models import Budget, BudgetItem, BudgetStatus, ItemActivation
 from apps.budgets.owner import resolve_owner
 from apps.budgets.schema.helpers import (
@@ -276,6 +277,7 @@ class SetBudgetAllocations(graphene.Mutation):
 		budget = get_owned_budget(info.context.user, budget_id, household_id)
 		with transaction.atomic():
 			set_allocations(budget, _allocations(allocations))
+			check_budget_alerts(budget)
 		return SetBudgetAllocations(message='Successfully saved', budget=budget)
 
 
@@ -293,6 +295,7 @@ class SetBudgetStatus(graphene.Mutation):
 	def mutate(self, info, id, status, household_id=None):
 		budget = get_owned_budget(info.context.user, id, household_id)
 		change_status(budget, status)
+		check_budget_alerts(budget)
 		return SetBudgetStatus(message=f'Budget is now {budget.status}', budget=budget)
 
 

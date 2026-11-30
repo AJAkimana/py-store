@@ -5,6 +5,7 @@ from graphql_jwt.decorators import login_required, superuser_required
 from app_utils.constants import STORE_CHOICES
 from app_utils.database import get_model_object
 from app_utils.validations.validate_store import ValidateStore
+from apps.budgets.alerts import check_budget_alerts
 from apps.household_members.helpers import get_user_household
 from apps.properties.models import PropDetail
 from apps.stores.models import Store, RecurringStore
@@ -47,6 +48,7 @@ class CreateStore(CreateEditStore):
 		validator = ValidateStore(**kwargs)
 
 		new_store = validator.validate_and_save_store(store)
+		check_budget_alerts(new_store.budget_id)
 
 		if kwargs.get('is_recurring'):
 			RecurringStore.objects.get_or_create(user=user, name=kwargs['description'])
@@ -65,9 +67,12 @@ class UpdateStore(CreateEditStore):
 		user = info.context.user
 		store = get_model_object(Store, 'id', kwargs.get('id'), manager_query=user.stores)
 		get_user_household(user, kwargs['household_id'])
+		previous_budget_id = store.budget_id
 		validator = ValidateStore(**kwargs)
 
 		updated_store = validator.validate_and_save_store(store)
+		# The budget the expense left gets checked too, so its alerts can fire again later
+		check_budget_alerts(updated_store.budget_id, previous_budget_id)
 		if kwargs.get('is_recurring'):
 			RecurringStore.objects.get_or_create(user=user, name=kwargs['description'])
 		return UpdateStore(message='Successfully update', store=updated_store)

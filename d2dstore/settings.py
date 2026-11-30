@@ -260,8 +260,10 @@ STORAGES = {
 DBBACKUP_FILENAME_TEMPLATE = backup_filename
 CRONJOBS = [
 	('30 21 * * 7', 'app_utils.background_task.backup_filename'),
+	# Summaries go out on the last evening of their period; the task checks the date itself
 	('0 20 * * 7', 'app_utils.background_task.send_weekly_summary'),
 	('0 21 * * *', 'app_utils.background_task.send_monthly_summary'),
+	('30 21 31 12 *', 'app_utils.background_task.send_yearly_summary'),
 ]
 
 # Security headers and cookies default to secure when DEBUG is off; an explicit env value still wins.

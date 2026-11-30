@@ -178,3 +178,32 @@ class BudgetAllocation(BaseModel):
 
 	def __str__(self):
 		return f'{self.budget.name}: {self.item.name} = {self.amount}'
+
+
+class BudgetAlertLevel(models.TextChoices):
+	THRESHOLD = 'threshold', "Reached the owner's alert threshold"
+	EXCEEDED = 'exceeded', 'Spent more than planned'
+
+
+class BudgetAlert(BaseModel):
+	"""A budget alert that was emailed, so it isn't sent again for every new expense.
+	`item` is empty for the budget as a whole. The row is removed when spending drops back
+	below the level (eg: an expense moved out, a bigger amount planned), so it can fire again."""
+	budget = models.ForeignKey(Budget, related_name='alerts', on_delete=models.CASCADE)
+	item = models.ForeignKey(
+		BudgetItem, null=True, blank=True, related_name='alerts', on_delete=models.CASCADE)
+	level = models.CharField(max_length=10, choices=BudgetAlertLevel.choices)
+
+	class Meta:
+		db_table = 'budgets_alert'
+		constraints = [
+			models.UniqueConstraint(
+				fields=['budget', 'level'], condition=Q(item__isnull=True),
+				name='budget_alert_unique_total'),
+			models.UniqueConstraint(
+				fields=['budget', 'item', 'level'], condition=Q(item__isnull=False),
+				name='budget_alert_unique_item'),
+		]
+
+	def __str__(self):
+		return f'{self.budget.name}: {self.item or "total"} {self.level}'

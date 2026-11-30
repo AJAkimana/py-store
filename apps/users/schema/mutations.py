@@ -250,6 +250,9 @@ class ConfigureUserSettings(graphene.Mutation):
 
 	class Arguments:
 		email_notifications = graphene.Boolean(required=False)
+		weekly_summary = graphene.Boolean(required=False)
+		monthly_summary = graphene.Boolean(required=False)
+		yearly_summary = graphene.Boolean(required=False)
 		push_notifications = graphene.Boolean(required=False)
 		budget_alerts_enabled = graphene.Boolean(required=False)
 		budget_alert_threshold = graphene.Int(required=False)
@@ -273,10 +276,12 @@ class ConfigureUserSettings(graphene.Mutation):
 					new_value = value.lower()
 				setattr(user.settings, key, new_value)
 
-		# Only the appearance fields are validated here; the rest keep their existing behavior
+		# Only the appearance fields and the alert threshold are validated here; the rest keep
+		# their existing behavior
+		validated = APPEARANCE_FIELDS + ('budget_alert_threshold',)
 		try:
 			user.settings.clean_fields(exclude=[
-				field.name for field in UserSettings._meta.fields if field.name not in APPEARANCE_FIELDS
+				field.name for field in UserSettings._meta.fields if field.name not in validated
 			])
 		except ValidationError as error:
 			messages = [f"{field}: {' '.join(errors)}" for field, errors in error.message_dict.items()]

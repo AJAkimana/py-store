@@ -34,12 +34,24 @@ class UserSettingsType(DjangoObjectType):
 		convert_choices_to_enum = False
 
 	email_notifications_help_text = graphene.String()
+	weekly_summary_help_text = graphene.String()
+	monthly_summary_help_text = graphene.String()
+	yearly_summary_help_text = graphene.String()
 	push_notifications_help_text = graphene.String()
 	budget_alerts_enabled_help_text = graphene.String()
 	budget_alert_threshold_help_text = graphene.String()
 
 	def resolve_email_notifications_help_text(self, info):
 		return UserSettings._meta.get_field("email_notifications").help_text
+
+	def resolve_weekly_summary_help_text(self, info):
+		return UserSettings._meta.get_field("weekly_summary").help_text
+
+	def resolve_monthly_summary_help_text(self, info):
+		return UserSettings._meta.get_field("monthly_summary").help_text
+
+	def resolve_yearly_summary_help_text(self, info):
+		return UserSettings._meta.get_field("yearly_summary").help_text
 
 	def resolve_push_notifications_help_text(self, info):
 		return UserSettings._meta.get_field("push_notifications").help_text

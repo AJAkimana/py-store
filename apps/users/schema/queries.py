@@ -6,8 +6,7 @@ from app_utils.model_types.user import UserType, \
 from app_utils.helpers import PAGINATION_DEFAULT, paginate_data
 from apps.users.mfa import get_mfa_status
 from apps.users.user_management import filter_managed_users
-from apps.users.models import Currency, UserSettings, ThemeMode, \
-	DEFAULT_PRIMARY_COLOR, DEFAULT_SECONDARY_COLOR
+from apps.users.models import Currency, UserSettings
 
 
 class UserQuery(graphene.ObjectType):
@@ -45,25 +44,9 @@ class UserQuery(graphene.ObjectType):
 
 	@login_required
 	def resolve_user_settings(self, info, **kwargs):
-		user = info.context.user
-		settings = user.settings if hasattr(user, 'settings') else None
-		if settings is None:
-			# Default settings
-			return UserSettingsType(
-				email_notifications=True,
-				email_notifications_help_text=UserSettings._meta.get_field("email_notifications").help_text,
-				push_notifications=True,
-				push_notifications_help_text=UserSettings._meta.get_field("push_notifications").help_text,
-				budget_alerts_enabled=True,
-				budget_alerts_enabled_help_text=UserSettings._meta.get_field("budget_alerts_enabled").help_text,
-				budget_alert_threshold=80,
-				budget_alert_threshold_help_text=UserSettings._meta.get_field("budget_alert_threshold").help_text,
-				default_currency=None,
-				theme_mode=ThemeMode.LIGHT.value,
-				primary_color=DEFAULT_PRIMARY_COLOR,
-				secondary_color=DEFAULT_SECONDARY_COLOR,
-			)
-		return settings
+		# Users who never saved settings get the model defaults, the same values that
+		# notifications use, so what the page shows is what happens.
+		return UserSettings.for_user(info.context.user)
 
 	@login_required
 	def resolve_currencies(self, info, **kwargs):

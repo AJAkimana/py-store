@@ -20,6 +20,8 @@ class StoreQuery(graphene.ObjectType):
 		search_key=graphene.String(),
 		search_date_from=graphene.String(),
 		search_date_to=graphene.String(),
+		search_month=graphene.Int(description='Month of the year (1-12), in any year unless searchYear is set'),
+		search_year=graphene.Int(),
 		search_type=graphene.String(),
 		page_count=graphene.Int(),
 		page_number=graphene.Int(),

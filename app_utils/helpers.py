@@ -174,6 +174,14 @@ def get_stores_filter(**filters):
 	if search_date_from != "" and search_date_to != "":
 		search_filter &= Q(action_date__range=(search_date_from, search_date_to))
 
+	# Month (1-12) and year are independent: a month alone matches it in every year
+	search_month = filters.get('search_month')
+	if search_month and 1 <= search_month <= 12:
+		search_filter &= Q(action_date__month=search_month)
+	search_year = filters.get('search_year')
+	if search_year:
+		search_filter &= Q(action_date__year=search_year)
+
 	if n_days != '':
 		now = timezone.now()
 		period_ago = now - timedelta(days=int(n_days))

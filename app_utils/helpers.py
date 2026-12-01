@@ -157,8 +157,13 @@ def get_stores_filter(**filters):
 		search_filter &= Q(is_inflow=True)
 	elif transaction_type == 'expense':
 		search_filter &= Q(is_inflow=False)
-	elif transaction_type == 'property':
-		search_filter &= Q(is_property=True)
+	elif transaction_type in ('asset', 'property'):
+		# Linked to an asset; is_property flags older records not migrated to the link yet
+		search_filter &= Q(property__isnull=False) | Q(is_property=True)
+
+	property_id = filters.get('property_id', '')
+	if property_id and is_valid_uuid(property_id):
+		search_filter &= Q(property_id=property_id)
 
 	if item_id and is_valid_uuid(item_id):
 		search_filter &= Q(item_id=item_id)

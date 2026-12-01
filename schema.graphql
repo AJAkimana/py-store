@@ -51,7 +51,7 @@ type AppQuery {
     searchDateFrom: String
     searchDateTo: String
 
-    """Month of the year (1-12), in any year unless searchYear is set"""
+    """Month (1-12), in any year unless searchYear is set"""
     searchMonth: Int
     searchYear: Int
     searchType: String
@@ -59,7 +59,12 @@ type AppQuery {
     pageNumber: Int
     storeType: String
     searchMember: String
+
+    """income, expense or asset"""
     transactionType: String
+
+    """Only transactions linked to this asset"""
+    propertyId: String
 
     """Only expenses tagged with this budget item"""
     itemId: String

@@ -2,14 +2,15 @@
 import graphene
 from django.db import connection
 from django.db.models import Q
+from graphql import GraphQLError
 from graphql_jwt.decorators import login_required, superuser_required
 
-from app_utils.background_task import send_weekly_summary, send_monthly_summary
 from app_utils.database import get_model_object
 from app_utils.helpers import paginate_data, dict_fetchall, get_aggregated_in_out, get_stores_filter
 from app_utils.model_types.store import StorePaginatorType, StoreType, \
 	MonthType, StoreRatioType, RecurringStorePaginatorType
 from apps.household_members.helpers import get_member_filter
+from apps.manage_system.jobs import start_job
 from apps.stores.models import Store
 from apps.users.models import User
 
@@ -20,14 +21,15 @@ class StoreQuery(graphene.ObjectType):
 		search_key=graphene.String(),
 		search_date_from=graphene.String(),
 		search_date_to=graphene.String(),
-		search_month=graphene.Int(description='Month of the year (1-12), in any year unless searchYear is set'),
+		search_month=graphene.Int(description='Month (1-12), in any year unless searchYear is set'),
 		search_year=graphene.Int(),
 		search_type=graphene.String(),
 		page_count=graphene.Int(),
 		page_number=graphene.Int(),
 		store_type=graphene.String(),
 		search_member=graphene.String(),
-		transaction_type=graphene.String(),
+		transaction_type=graphene.String(description='income, expense or asset'),
+		property_id=graphene.String(description='Only transactions linked to this asset'),
 		item_id=graphene.String(description='Only expenses tagged with this budget item'),
 		budget_id=graphene.String(description='Only expenses linked to this budget')
 	)
@@ -139,8 +141,8 @@ class StoreQuery(graphene.ObjectType):
 
 	@superuser_required
 	def resolve_trigger_store_report(self, info, report_type='weekly'):
-		if report_type == 'weekly':
-			send_weekly_summary()
-		elif report_type == 'monthly':
-			send_monthly_summary(is_manual=True)
+		# Start the summary job now: the cron entry points only send on the last day of the period
+		if report_type not in ('weekly', 'monthly'):
+			raise GraphQLError(f'Unknown report type: {report_type}')
+		start_job(f'{report_type}_summary', info.context.user)
 		return 'Report triggered successfully'

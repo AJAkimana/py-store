@@ -67,3 +67,43 @@ class JobRun(BaseModel):
 
 	def __str__(self):
 		return f'{self.job} {self.status} at {self.started_at:%Y-%m-%d %H:%M}'
+
+
+class SshEventType(models.TextChoices):
+	SUCCESS = 'success', 'Logged in'
+	# A username that doesn't exist on the server
+	INVALID_USER = 'invalid_user', 'Unknown username'
+	# A real account (eg: root, deploy) without the right key
+	FAILED = 'failed', 'Failed login'
+	# Bad banner or key exchange: port scanners, not login attempts
+	SCANNER = 'scanner', 'Scanner'
+
+
+class SshEvent(BaseModel):
+	"""
+	One SSH login attempt on the server, imported from `journalctl -u ssh` by the
+	import_ssh_events command (apps/manage_system/ssh_events.py). 'cursor' is the journal entry's
+	cursor, so importing the same lines twice adds nothing.
+	"""
+	cursor = models.CharField(max_length=255, unique=True)
+	occurred_at = models.DateTimeField()
+	event = models.CharField(max_length=20, choices=SshEventType.choices)
+	username = models.CharField(max_length=100, blank=True, default='')
+	ip = models.GenericIPAddressField(null=True, blank=True)
+	port = models.PositiveIntegerField(null=True, blank=True)
+	# Successful logins only: 'publickey' or 'password', and the key's type and fingerprint
+	method = models.CharField(max_length=40, blank=True, default='')
+	key = models.CharField(max_length=120, blank=True, default='')
+	message = models.CharField(max_length=500)
+
+	class Meta:
+		db_table = 'ssh_events'
+		ordering = ['-occurred_at']
+		indexes = [
+			models.Index(fields=['occurred_at']),
+			models.Index(fields=['ip', 'occurred_at']),
+			models.Index(fields=['event', 'occurred_at']),
+		]
+
+	def __str__(self):
+		return f'{self.get_event_display()}: {self.username or "-"} from {self.ip or "unknown IP"}'

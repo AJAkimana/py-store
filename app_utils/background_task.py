@@ -35,3 +35,9 @@ def send_monthly_summary():
 
 def send_yearly_summary():
 	send_summary('yearly')
+
+
+def purge_login_events():
+	from apps.manage_system.jobs import run_job
+
+	run_job('purge_login_events')

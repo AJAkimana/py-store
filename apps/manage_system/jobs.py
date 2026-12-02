@@ -12,6 +12,7 @@ from datetime import timedelta
 from io import StringIO
 from typing import Callable, Optional
 
+from django.conf import settings
 from django.core.management import call_command
 from django.db import close_old_connections
 from django.utils import timezone
@@ -50,6 +51,16 @@ def _backup(out: StringIO, _options: dict):
 	out.write('Database backed up\n')
 
 
+def _purge_login_events(out: StringIO, _options: dict):
+	# pylint: disable=import-outside-toplevel
+	from apps.manage_system import ssh_events
+	from apps.users import login_activity
+
+	days = settings.LOGIN_EVENT_RETENTION_DAYS
+	out.write(f'Deleted {login_activity.purge_old_events()} app sign-in records older than {days} days\n')
+	out.write(f'Deleted {ssh_events.purge_old_events()} SSH login records older than {days} days\n')
+
+
 JOBS = {job.key: job for job in (
 	Job('weekly_summary', 'Weekly summary',
 		'Emails each user who has it turned on a summary of their week.',
@@ -63,6 +74,9 @@ JOBS = {job.key: job for job in (
 	Job('db_backup', 'Database backup',
 		'Backs the database up to the configured backup storage.',
 		'Sundays at 21:30', _backup),
+	Job('purge_login_events', 'Clean up sign-in history',
+		'Deletes app sign-in and SSH login history older than the retention period (LOGIN_EVENT_RETENTION_DAYS).',
+		'Daily at 03:00', _purge_login_events),
 )}
 
 

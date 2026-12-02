@@ -1,11 +1,14 @@
 import graphene
+from django.core.paginator import Paginator
 from django.core.management import call_command, CommandError
 from graphql import GraphQLError
 from graphql_jwt.decorators import login_required, superuser_required
 
 from app_utils.helpers import paginate_data, PAGINATION_DEFAULT
-from app_utils.model_types.manager import ConvertedCurrencyType, DbBackupType, JobRunType, ScheduledJobType
+from app_utils.model_types.manager import ConvertedCurrencyType, DbBackupType, JobRunType, ScheduledJobType, \
+    PaginatorSshEventType, SshActivitySummaryType
 from app_utils.model_types.store import SalaryPaginatorType
+from apps.manage_system import ssh_events as ssh_activity
 from apps.manage_system.jobs import JOBS, running_run
 from apps.manage_system.models import JobRun, Salary
 from apps.stores.models import Store
@@ -30,6 +33,28 @@ class ManageSystemQuery(graphene.ObjectType):
     job_runs = graphene.List(
         graphene.NonNull(JobRunType), required=True, job=graphene.String(required=True),
         limit=graphene.Int(default_value=20))
+    ssh_events = graphene.Field(
+        PaginatorSshEventType,
+        required=True,
+        start=graphene.DateTime(),
+        end=graphene.DateTime(),
+        event=graphene.String(description="'success', 'invalid_user', 'failed' or 'scanner'; all when empty"),
+        search=graphene.String(description='Part of a username or IP address'),
+        page_count=graphene.Int(),
+        page_number=graphene.Int())
+    ssh_activity_summary = graphene.Field(
+        SshActivitySummaryType, required=True, start=graphene.DateTime(), end=graphene.DateTime())
+
+    @superuser_required
+    def resolve_ssh_events(self, info, start=None, end=None, event=None, search=None, **kwargs):
+        page_count = max(1, min(kwargs.get('page_count') or 25, 100))
+        paginator = Paginator(ssh_activity.filter_events(start, end, event, search), page_count)
+        page = paginator.get_page(kwargs.get('page_number') or 1)
+        return {'page_data': page.object_list, 'num_pages': paginator.num_pages, 'total_count': paginator.count}
+
+    @superuser_required
+    def resolve_ssh_activity_summary(self, info, start=None, end=None, **kwargs):
+        return ssh_activity.summarize(start, end)
 
     @superuser_required
     def resolve_scheduled_jobs(self, info, **kwargs):

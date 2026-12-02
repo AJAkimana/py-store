@@ -11,6 +11,7 @@ MFA_EVENT_MESSAGES = {
 	'recovery_regenerated': ('New recovery codes created', 'New recovery codes were created for your account. Your old codes no longer work.'),
 	'recovery_used': ('Recovery code used to sign in', 'Someone signed in to your account with a recovery code. Other sessions were signed out.'),
 	'password_reset': ('Password changed', 'Your password was reset with a code sent to this email, and every device was signed out.'),
+	'password_changed': ('Password changed', 'The password on your account was changed from Settings, and every device was signed out.'),
 }
 
 
@@ -107,6 +108,29 @@ def send_account_disabled_email(user):
 		+ email_paragraph('Contact your administrator if you think this is a mistake.', muted=True)
 	)
 	return _send(user, 'Your D2DStore account was disabled', body, 'An administrator disabled your account.')
+
+
+def send_login_lockout_alert(to_email: str, locked: str, attempts: list, minutes: int):
+	"""
+	Tell the administrator (settings.SECURITY_ALERT_EMAIL) that sign-ins were locked out.
+	locked: what was locked, eg: 'IP address 203.0.113.9'. attempts: (time, email, ip, reason)
+	rows, newest first. Returns {has_error, message}.
+	"""
+	subject = f'Sign-ins locked out for {locked}'
+	rows = ''.join(
+		f'<li>{escape(when)} &middot; {escape(email or "-")} &middot; {escape(ip or "unknown IP")}'
+		f' &middot; {escape(reason or "-")}</li>'
+		for when, email, ip, reason in attempts
+	)
+	body = (
+		email_paragraph(f'Sign-ins for <strong>{escape(locked)}</strong> failed {len(attempts)} times in a row, '
+			f'so they are refused for up to {minutes} minutes.')
+		+ email_paragraph(f'Recent failed attempts:<ul>{rows}</ul>')
+		+ email_paragraph('Review them on the Security page in D2DStore. If the IP address keeps coming back, '
+			'block it on the server firewall.', muted=True)
+	)
+	html = render_email(subject, 'Administrator', body, email=to_email, preheader=f'{len(attempts)} failed sign-ins.')
+	return smtp_send_email([to_email], f'D2DStore security alert: {subject}', html)
 
 
 def send_email_changed_email(user, old_email: str):

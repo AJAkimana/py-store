@@ -1,7 +1,35 @@
+from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth.forms import (
 	UserChangeForm as BaseUserChangeForm,
 	UserCreationForm as BaseUserCreationForm)
-from .models import User, Currency
+from django.core.exceptions import ValidationError
+
+from apps.users import login_activity
+from .models import User, Currency, LoginSource
+
+
+class LockoutAdminAuthenticationForm(AdminAuthenticationForm):
+	"""Django admin sign-in with the same history and lockout as the app (login_activity.py)."""
+
+	def clean(self):
+		email = self.cleaned_data.get('username') or ''
+		try:
+			login_activity.ensure_allowed(self.request, email, source=LoginSource.ADMIN)
+		except login_activity.LoginBlocked as error:
+			raise ValidationError(str(error), code='blocked') from error
+
+		try:
+			cleaned_data = super().clean()
+		except ValidationError:
+			# A right password on a non-staff account is refused too
+			reason = 'not_staff' if self.user_cache else login_activity.failure_reason(email)
+			login_activity.record_failure(
+				self.request, email, reason, user=self.user_cache, source=LoginSource.ADMIN)
+			raise
+
+		if self.user_cache:
+			login_activity.record_success(self.request, self.user_cache, source=LoginSource.ADMIN)
+		return cleaned_data
 
 
 class UserCreationForm(BaseUserCreationForm):

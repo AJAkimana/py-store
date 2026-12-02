@@ -1,8 +1,30 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.utils.translation import gettext_lazy as _
-from apps.users.models import User, Currency, UserMfa
-from apps.users.forms import UserChangeForm, UserCreationForm, CurrencyChangeForm, CurrencyCreationForm
+from apps.users.models import User, Currency, UserMfa, LoginEvent
+from apps.users.forms import UserChangeForm, UserCreationForm, CurrencyChangeForm, \
+	CurrencyCreationForm, LockoutAdminAuthenticationForm
+
+# Admin sign-ins share the app's history and lockout
+admin.site.login_form = LockoutAdminAuthenticationForm
+
+
+@admin.register(LoginEvent)
+class LoginEventAdmin(admin.ModelAdmin):
+	"""Read-only sign-in history. The Security page in the app has the same data with summaries."""
+	list_display = ['created_at', 'event', 'source', 'email', 'ip', 'reason']
+	list_filter = ['event', 'source', 'created_at']
+	search_fields = ['email', 'ip']
+	date_hierarchy = 'created_at'
+
+	def has_add_permission(self, request):
+		return False
+
+	def has_change_permission(self, request, obj=None):
+		return False
+
+	def has_delete_permission(self, request, obj=None):
+		return False
 
 
 @admin.register(UserMfa)

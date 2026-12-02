@@ -5,6 +5,7 @@ from graphql_jwt.settings import jwt_settings
 from graphql_jwt.shortcuts import get_token, create_refresh_token
 from rest_framework.authtoken.models import Token
 
+from apps.users import login_activity
 from apps.users.models import User
 
 RefreshToken = get_refresh_token_model()
@@ -16,6 +17,7 @@ def issue_session(info, user: User):
 	return (access token, REST token). Call this only once every factor has passed.
 	"""
 	update_last_login(sender=User, user=user)
+	login_activity.record_success(info.context, user)
 	token = get_token(user)
 	info.context.jwt_refresh_token = create_refresh_token(user)
 	rest_token, _ = Token.objects.get_or_create(user=user)

@@ -1,6 +1,8 @@
 # pylint: disable=redefined-builtin  # 'id'/'input' are GraphQL argument names
 import graphene
 from django.contrib.auth import authenticate
+from django.contrib.auth.password_validation import validate_password
+from django.db import transaction
 from graphql_jwt.decorators import login_required, superuser_required
 from rest_framework.authtoken.models import Token
 from django.core.exceptions import ValidationError
@@ -11,12 +13,20 @@ from graphql_jwt.exceptions import JSONWebTokenError
 from graphql_jwt.settings import jwt_settings
 from app_utils.database import get_model_object
 from app_utils.emailing.auth_email import send_test_email
-from apps.users.models import User, UserSettings, Currency, MfaMethod
-from apps.users.session import issue_session, revoke_refresh_tokens, current_refresh_token
+from apps.users.models import User, UserSettings, Currency, MfaMethod, MfaChallengePurpose, LoginEventType
+from apps.users.session import issue_session, revoke_refresh_tokens, current_refresh_token, end_all_sessions
 from app_utils.model_types.user import UserType, MfaStatusType, TotpSetupType, ManagedUserType
-from apps.users import mfa, password_reset, user_management
+from apps.users import login_activity, mfa, password_reset, user_management
 
 APPEARANCE_FIELDS = ('theme_mode', 'primary_color', 'secondary_color')
+
+
+def _mfa_login_user(mfa_token: str):
+	"""The user a login MFA token belongs to, or None if the token is invalid or used up."""
+	try:
+		return mfa.load_challenge(mfa_token, MfaChallengePurpose.LOGIN).user
+	except mfa.MfaError:
+		return None
 
 
 class LoginUser(graphene.Mutation):
@@ -58,13 +68,21 @@ to 'setInitialPassword', after which the client signs in with the new password.
 		password = graphene.String()
 
 	def mutate(self, info, email, password, **kwargs):
+		request = info.context
+		try:
+			login_activity.ensure_allowed(request, email)
+		except login_activity.LoginBlocked as error:
+			raise GraphQLError(str(error)) from error
+
 		user_auth = authenticate(email=email, password=password)
 
 		if user_auth is None:
+			login_activity.record_failure(request, email, login_activity.failure_reason(email))
 			raise GraphQLError('Invalid credentials')
 
 		if not user_auth.is_verified:
 			if user_management.temp_password_expired(user_auth):
+				login_activity.record_failure(request, email, 'temp_password_expired', user=user_auth)
 				raise GraphQLError('Your temporary password has expired. Ask your administrator to send a new invite.')
 			return LoginUser(
 				message='Choose your own password to continue',
@@ -112,8 +130,11 @@ class VerifyMfaLogin(graphene.Mutation):
 		try:
 			user = mfa.verify_login(mfa_token, method, code)
 		except mfa.MfaError as error:
+			login_activity.record(info.context, LoginEventType.MFA_FAILED, user=_mfa_login_user(mfa_token),
+								  reason=f'{method}: {error}'[:40])
 			raise GraphQLError(str(error)) from error
 		if not user.is_active:
+			login_activity.record_failure(info.context, user.email, 'inactive', user=user)
 			raise GraphQLError('Invalid credentials')
 
 		# A recovery code means the usual factor may be lost or stolen: end other sessions
@@ -187,6 +208,11 @@ class UpdateUserProfile(graphene.Mutation):
 
 
 class ResetPassword(graphene.Mutation):
+	"""
+	Change the signed-in user's own password (Settings), with their current one.
+	'email' must be the signed-in user's. Signs out every device, including this one,
+	and emails the user; the client then signs in with the new password.
+	"""
 	message = graphene.String()
 
 	class Arguments:
@@ -194,25 +220,36 @@ class ResetPassword(graphene.Mutation):
 		old_password = graphene.String()
 		new_password = graphene.String()
 
+	@login_required
 	def mutate(self, info, email, old_password, new_password, **kwargs):
+		user = info.context.user
+		if (email or '').strip().lower() != user.email.lower():
+			raise GraphQLError('You can only change your own password')
 		if old_password == new_password:
 			raise GraphQLError('You cannot set the same password')
-		user_auth = authenticate(email=email, password=old_password)
-		if not user_auth:
-			raise GraphQLError('Oops, we dont know you!!')
-		if not user_auth.is_active:
-			raise GraphQLError(
-				'Oops, you are not allowed to perform this action.')
 
-		user = get_model_object(User, 'email', email)
-		user.is_verified = True
-		user.set_password(new_password)
-		user.save()
+		# Checks a password, so it shares the sign-in lockout
+		try:
+			login_activity.ensure_allowed(info.context, user.email)
+		except login_activity.LoginBlocked as error:
+			raise GraphQLError(str(error)) from error
+		if not user.check_password(old_password or ''):
+			login_activity.record_failure(info.context, user.email, 'change_password_bad_password', user=user)
+			raise GraphQLError('Your current password is incorrect')
 
-		if info.context.user.is_anonymous is False:
-			Token.objects.filter(user=info.context.user).delete()
+		try:
+			validate_password(new_password or '', user)
+		except ValidationError as error:
+			raise GraphQLError(' '.join(error.messages)) from error
 
-		return ResetPassword(message='Success')
+		with transaction.atomic():
+			user.set_password(new_password)
+			user.save(update_fields=['password'])
+			# Rejects every access token issued until now and revokes refresh and REST tokens
+			end_all_sessions(user)
+			mfa.notify_mfa_change(user, 'password_changed')
+
+		return ResetPassword(message='Password changed. Sign in again with your new password.')
 
 
 class LogoutUser(graphene.Mutation):

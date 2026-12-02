@@ -125,3 +125,54 @@ class PaginatorManagedUserType(graphene.ObjectType):
 	page_data = graphene.List(graphene.NonNull(ManagedUserType), required=True)
 	num_pages = graphene.Int(required=True)
 	total_count = graphene.Int(required=True)
+
+
+class LoginEventType(graphene.ObjectType):
+	"""One sign-in attempt (apps.users.models.LoginEvent)."""
+	id = graphene.ID(required=True)
+	created_at = graphene.DateTime(required=True)
+	event = graphene.String(required=True, description="'success', 'failed', 'blocked' or 'mfa_failed'")
+	event_label = graphene.String(required=True)
+	source = graphene.String(required=True, description="'app' or 'admin'")
+	email = graphene.String(required=True, description='What was typed, even when no account uses it')
+	user_name = graphene.String(description="The matching account's name, if any")
+	ip = graphene.String()
+	user_agent = graphene.String(required=True)
+	reason = graphene.String(required=True)
+
+	def resolve_event_label(event, info):
+		return event.get_event_display()
+
+	def resolve_user_name(event, info):
+		return str(event.user) if event.user else None
+
+
+class PaginatorLoginEventType(graphene.ObjectType):
+	page_data = graphene.List(graphene.NonNull(LoginEventType), required=True)
+	num_pages = graphene.Int(required=True)
+	total_count = graphene.Int(required=True)
+
+
+class LoginCountType(graphene.ObjectType):
+	value = graphene.String(required=True)
+	count = graphene.Int(required=True)
+
+
+class LockoutType(graphene.ObjectType):
+	kind = graphene.String(required=True, description="'email' or 'ip'")
+	value = graphene.String(required=True)
+	until = graphene.DateTime(required=True)
+
+
+class LoginActivitySummaryType(graphene.ObjectType):
+	succeeded = graphene.Int(required=True)
+	failed = graphene.Int(required=True)
+	blocked = graphene.Int(required=True)
+	mfa_failed = graphene.Int(required=True)
+	unique_ips = graphene.Int(required=True, description='IP addresses with a failed or blocked attempt')
+	top_ips = graphene.List(graphene.NonNull(LoginCountType), required=True,
+		description='IP addresses with the most failed or blocked attempts')
+	top_emails = graphene.List(graphene.NonNull(LoginCountType), required=True,
+		description='Emails (user names) tried most in failed or blocked attempts')
+	locked_out = graphene.List(graphene.NonNull(LockoutType), required=True,
+		description='Emails and IP addresses locked out right now, whatever the date range')

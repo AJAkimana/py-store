@@ -341,3 +341,44 @@ class MfaRecoveryCode(BaseModel):
 
 	def __str__(self) -> str:
 		return f'Recovery code for {self.user}'
+
+
+class LoginEventType(models.TextChoices):
+	SUCCESS = 'success', 'Signed in'
+	FAILED = 'failed', 'Failed sign-in'
+	# Refused without checking the password: too many recent failures (see login_activity.py)
+	BLOCKED = 'blocked', 'Blocked'
+	MFA_FAILED = 'mfa_failed', 'Wrong 2FA code'
+
+
+class LoginSource(models.TextChoices):
+	APP = 'app', 'App'
+	ADMIN = 'admin', 'Django admin'
+
+
+class LoginEvent(BaseModel):
+	"""
+	One sign-in attempt, kept for LOGIN_EVENT_RETENTION_DAYS, then hard-deleted. 'email' is
+	what was typed, so attempts on addresses that have no account are kept too; 'user' is set
+	when one matches. Written by apps/users/login_activity.py only.
+	"""
+	event = models.CharField(max_length=20, choices=LoginEventType.choices)
+	source = models.CharField(max_length=10, choices=LoginSource.choices, default=LoginSource.APP)
+	email = models.CharField(max_length=254, blank=True, default='')
+	user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+	ip = models.GenericIPAddressField(null=True, blank=True)
+	user_agent = models.CharField(max_length=255, blank=True, default='')
+	# Why it failed, eg: 'unknown_email', 'bad_password'. Never shown to the person signing in.
+	reason = models.CharField(max_length=40, blank=True, default='')
+
+	class Meta:
+		db_table = 'user_login_events'
+		ordering = ['-created_at']
+		indexes = [
+			models.Index(fields=['created_at']),
+			models.Index(fields=['email', 'created_at']),
+			models.Index(fields=['ip', 'created_at']),
+		]
+
+	def __str__(self) -> str:
+		return f'{self.get_event_display()}: {self.email or "-"} from {self.ip or "unknown IP"}'

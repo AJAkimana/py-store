@@ -20,7 +20,10 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import subprocess
+import tempfile
+import threading
 from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Iterable, Optional
 
@@ -86,9 +89,9 @@ def parse_entry(entry: dict) -> Optional[SshEvent]:
 	return None
 
 
-def save_entries(lines: Iterable[str]) -> int:
-	"""Save the SSH events in journal JSON lines. Lines already imported are skipped. Returns how many were new."""
-	events = []
+def _save_batch(lines: Iterable[str]) -> tuple:
+	"""Save the SSH events in journal JSON lines. Returns (how many were new, cursor of the last entry or None)."""
+	events, cursor = [], None
 	for line in lines:
 		line = line.strip()
 		if not line:
@@ -98,37 +101,85 @@ def save_entries(lines: Iterable[str]) -> int:
 		except json.JSONDecodeError:
 			continue
 		if '__CURSOR' in entry:
+			cursor = entry['__CURSOR']
 			event = parse_entry(entry)
 			if event:
 				events.append(event)
 	if not events:
-		return 0
+		return 0, cursor
 	before = SshEvent.all_objects.count()
 	SshEvent.objects.bulk_create(events, batch_size=500, ignore_conflicts=True)
-	return SshEvent.all_objects.count() - before
+	return SshEvent.all_objects.count() - before, cursor
 
 
-def import_from_journal(cursor_file: str, unit: str = 'ssh') -> int:
-	"""
-	Read new `journalctl -u <unit>` entries since the cursor in cursor_file and save them.
-	journalctl updates cursor_file itself, but only when it finishes. Without one (first run) it reads
-	only the retention period: older rows would be purged anyway, and a full journal on a server that
-	bots hit all day can take longer than the timeout. A run that times out never writes the cursor, so
-	every following run would start from scratch and time out again.
-	"""
-	command = ['journalctl', '-u', unit, '-o', 'json', '--no-pager', '-q', f'--cursor-file={cursor_file}']
-	if not os.path.exists(cursor_file):
-		command.append(f'--since=-{settings.LOGIN_EVENT_RETENTION_DAYS}d')
+def save_entries(lines: Iterable[str]) -> int:
+	"""Save the SSH events in journal JSON lines. Lines already imported are skipped. Returns how many were new."""
+	return _save_batch(lines)[0]
+
+
+def _read_cursor(cursor_file: str) -> Optional[str]:
 	try:
-		result = subprocess.run(command, capture_output=True, text=True, timeout=300, check=False)
-	except FileNotFoundError as error:
-		raise SshImportError('journalctl not found: run this on the server') from error
-	except subprocess.TimeoutExpired as error:
-		raise SshImportError(f'journalctl took more than {error.timeout:.0f}s: {" ".join(command)}') from error
-	if result.returncode != 0:
-		raise SshImportError(f'journalctl failed ({result.returncode}): {result.stderr.strip()[:500]} '
-							 '(does this user have journal access? see deploy/ssh-events.service)')
-	return save_entries(result.stdout.splitlines())
+		with open(cursor_file, encoding='utf-8') as file:
+			return file.read().strip() or None
+	except OSError:
+		return None
+
+
+def _write_cursor(cursor_file: str, cursor: str):
+	temp = f'{cursor_file}.tmp'
+	with open(temp, 'w', encoding='utf-8') as file:
+		file.write(cursor)
+	os.replace(temp, cursor_file)
+
+
+def import_from_journal(cursor_file: str, unit: str = 'ssh', time_limit: int = 240, batch_size: int = 5000) -> int:
+	"""
+	Read new `journalctl -u <unit>` entries after the cursor in cursor_file and save them.
+
+	Entries are streamed and saved in batches, and the cursor is written after each batch, so a big
+	backlog never has to fit in one run: after time_limit seconds journalctl is stopped and the next run
+	carries on from the last saved batch. Without a cursor (first run) only the retention period is read,
+	since older rows would be purged anyway.
+	"""
+	command = ['journalctl', '-u', unit, '-o', 'json', '--no-pager', '-q']
+	cursor = _read_cursor(cursor_file)
+	command.append(f'--after-cursor={cursor}' if cursor else f'--since=-{settings.LOGIN_EVENT_RETENTION_DAYS}d')
+
+	with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as stderr:
+		try:
+			process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=stderr, text=True, errors='replace')
+		except FileNotFoundError as error:
+			raise SshImportError('journalctl not found: run this on the server') from error
+		watchdog = threading.Timer(time_limit, process.kill)
+		watchdog.start()
+		added, batch = 0, []
+		try:
+			for line in process.stdout:
+				batch.append(line)
+				if len(batch) >= batch_size:
+					added += _save_and_move_cursor(cursor_file, batch)
+					batch = []
+			process.wait()
+		finally:
+			watchdog.cancel()
+			if process.poll() is None:
+				process.kill()
+				process.wait()
+		stopped_early = process.returncode == -signal.SIGKILL  # only the watchdog kills it here
+		# Whatever was read before journalctl was stopped is complete JSON lines, so keep it too
+		added += _save_and_move_cursor(cursor_file, batch)
+		if process.returncode != 0 and not stopped_early:
+			stderr.seek(0)
+			raise SshImportError(f'journalctl failed ({process.returncode}): {stderr.read().strip()[:500]} '
+								 '(does this user have journal access? see deploy/ssh-events.service)')
+	return added
+
+
+def _save_and_move_cursor(cursor_file: str, lines: list) -> int:
+	added, cursor = _save_batch(lines)
+	if cursor:
+		_write_cursor(cursor_file, cursor)
+	return added
 
 
 def filter_events(start=None, end=None, event: str = None, search: str = None):

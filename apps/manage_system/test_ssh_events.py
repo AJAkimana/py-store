@@ -92,23 +92,60 @@ class SshEventTests(TestCase):
 		self.assertEqual(ssh_events.save_entries([raw]), 1)
 		self.assertEqual(SshEvent.objects.get().ip, '198.51.100.9')
 
-	def test_command_reads_journalctl_with_a_cursor_file_and_marks_the_run(self):
-		result = mock.Mock(returncode=0, stdout='\n'.join(JOURNAL), stderr='')
-		out = io.StringIO()
-		with mock.patch('apps.manage_system.ssh_events.subprocess.run', return_value=result) as run:
-			call_command('import_ssh_events', stdout=out)
+	def fake_journalctl(self, lines, exit_code=0, stderr='', sleep=0):
+		"""Put a `journalctl` on PATH that prints lines, records its arguments, then optionally sleeps."""
+		bin_dir = os.path.join(self.tmp.name, 'bin')
+		os.makedirs(bin_dir, exist_ok=True)
+		with open(os.path.join(self.tmp.name, 'journal.txt'), 'w', encoding='utf-8') as file:
+			file.write('\n'.join(lines) + '\n')
+		script = os.path.join(bin_dir, 'journalctl')
+		with open(script, 'w', encoding='utf-8') as file:
+			file.write(
+				f'#!/bin/sh\necho "$@" >> "{self.tmp.name}/args.txt"\ncat "{self.tmp.name}/journal.txt"\n'
+				f'echo "{stderr}" >&2\n'
+				# exec, so the watchdog's kill reaches sleep (one process, like the real journalctl)
+				+ (f'exec sleep {sleep}\n' if sleep else f'exit {exit_code}\n'))
+		os.chmod(script, 0o755)
+		patcher = mock.patch.dict(os.environ, {'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'})
+		patcher.start()
+		self.addCleanup(patcher.stop)
 
-		command = run.call_args.args[0]
-		self.assertEqual(command[:3], ['journalctl', '-u', 'ssh'])
-		self.assertIn(f'--cursor-file={os.path.join(self.tmp.name, "cursor")}', command)
+	def calls(self):
+		with open(os.path.join(self.tmp.name, 'args.txt'), encoding='utf-8') as file:
+			return file.read().splitlines()
+
+	def cursor(self):
+		with open(os.path.join(self.tmp.name, 'cursor'), encoding='utf-8') as file:
+			return file.read()
+
+	@override_settings(LOGIN_EVENT_RETENTION_DAYS=90)
+	def test_command_reads_the_retention_period_first_then_continues_after_the_cursor(self):
+		self.fake_journalctl(JOURNAL)
+		out = io.StringIO()
+		call_command('import_ssh_events', stdout=out)
+
 		self.assertIn('Imported 8 new SSH events', out.getvalue())
 		self.assertIsNotNone(ssh_events.last_import_time())
+		self.assertEqual(self.cursor(), 's=abc;i=c')
+
+		call_command('import_ssh_events', stdout=io.StringIO())
+		first, second = self.calls()
+		self.assertTrue(first.startswith('-u ssh -o json'))
+		self.assertIn('--since=-90d', first)
+		self.assertIn('--after-cursor=s=abc;i=c', second)
+		self.assertEqual(SshEvent.objects.count(), 8)
+
+	def test_a_slow_journal_keeps_what_was_read_and_the_next_run_carries_on(self):
+		self.fake_journalctl(JOURNAL, sleep=30)
+		added = ssh_events.import_from_journal(os.path.join(self.tmp.name, 'cursor'), time_limit=1, batch_size=3)
+
+		self.assertEqual(added, 8)
+		self.assertEqual(self.cursor(), 's=abc;i=c')
 
 	def test_command_reports_missing_journal_access(self):
-		result = mock.Mock(returncode=1, stdout='', stderr='No journal files were opened due to insufficient permissions.')
-		with mock.patch('apps.manage_system.ssh_events.subprocess.run', return_value=result):
-			with self.assertRaisesMessage(Exception, 'insufficient permissions'):
-				call_command('import_ssh_events', stdout=io.StringIO())
+		self.fake_journalctl([], exit_code=1, stderr='No journal files were opened due to insufficient permissions.')
+		with self.assertRaisesMessage(Exception, 'insufficient permissions'):
+			call_command('import_ssh_events', stdout=io.StringIO())
 		self.assertIsNone(ssh_events.last_import_time())
 
 	def test_summary_and_events_queries_are_superuser_only(self):

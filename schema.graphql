@@ -859,6 +859,12 @@ type AppMutations {
   On success it issues the session exactly like 'loginUser'.
   """
   verifyMfaLogin(code: String!, method: String!, mfaToken: String!): VerifyMfaLogin
+
+  """
+  Change the signed-in user's own password (Settings), with their current one.
+  'email' must be the signed-in user's. Signs out every device, including this one,
+  and emails the user; the client then signs in with the new password.
+  """
   resetPassword(email: String, newPassword: String, oldPassword: String): ResetPassword
 
   """
@@ -1220,6 +1226,11 @@ type VerifyMfaLogin {
   user: UserType
 }
 
+"""
+Change the signed-in user's own password (Settings), with their current one.
+'email' must be the signed-in user's. Signs out every device, including this one,
+and emails the user; the client then signs in with the new password.
+"""
 type ResetPassword {
   message: String
 }

@@ -44,6 +44,19 @@ type AppQuery {
   rateCurrencies(amount: Float, base: String, targets: [String], period: String): [ConvertedCurrencyType]
   scheduledJobs: [ScheduledJobType!]!
   jobRuns(job: String!, limit: Int = 20): [JobRunType!]!
+  sshEvents(
+    start: DateTime
+    end: DateTime
+
+    """'success', 'invalid_user', 'failed' or 'scanner'; all when empty"""
+    event: String
+
+    """Part of a username or IP address"""
+    search: String
+    pageCount: Int
+    pageNumber: Int
+  ): PaginatorSshEventType!
+  sshActivitySummary(start: DateTime, end: DateTime): SshActivitySummaryType!
   properties(search: String, isActive: String, pageCount: Int, pageNumber: Int): PropPaginatorType
   propertiesDetail(isActive: String): PropertyDetailType
   stores(
@@ -93,6 +106,22 @@ type AppQuery {
   userSettings: UserSettingsType
   currencies: [CurrencyType]
   mfaStatus: MfaStatusType!
+  loginEvents(
+    start: DateTime
+    end: DateTime
+
+    """'success', 'failed', 'blocked' or 'mfa_failed'; all when empty"""
+    event: String
+
+    """'app' or 'admin'; both when empty"""
+    source: String
+
+    """Part of an email or IP address"""
+    search: String
+    pageCount: Int
+    pageNumber: Int
+  ): PaginatorLoginEventType!
+  loginActivitySummary(start: DateTime, end: DateTime): LoginActivitySummaryType!
   _debug: DjangoDebug
 }
 
@@ -481,6 +510,55 @@ type JobRunType {
   onlyMe: Boolean
 }
 
+type PaginatorSshEventType {
+  pageData: [SshEventType!]!
+  numPages: Int!
+  totalCount: Int!
+}
+
+"""
+One SSH login attempt on the server (apps.manage_system.models.SshEvent).
+"""
+type SshEventType {
+  id: ID!
+  occurredAt: DateTime!
+
+  """'success', 'invalid_user', 'failed' or 'scanner'"""
+  event: String!
+  eventLabel: String!
+  username: String!
+  ip: String
+  port: Int
+  method: String!
+  key: String!
+  message: String!
+}
+
+type SshActivitySummaryType {
+  succeeded: Int!
+
+  """Attempts with usernames that do not exist"""
+  invalidUser: Int!
+
+  """Failed attempts on real accounts"""
+  failed: Int!
+  scanner: Int!
+  uniqueIps: Int!
+  topIps: [LoginCountType!]!
+  topUsernames: [LoginCountType!]!
+
+  """Real accounts with failed attempts"""
+  targetedAccounts: [LoginCountType!]!
+
+  """When the import timer last ran; empty if never"""
+  lastImportedAt: DateTime
+}
+
+type LoginCountType {
+  value: String!
+  count: Int!
+}
+
 type PropPaginatorType {
   pageData: [PropertyType]
   numPages: Int
@@ -563,6 +641,60 @@ type MfaStatusType {
   methods: [String!]!
   preferredMethod: String
   recoveryCodesRemaining: Int!
+}
+
+type PaginatorLoginEventType {
+  pageData: [LoginEventType!]!
+  numPages: Int!
+  totalCount: Int!
+}
+
+"""One sign-in attempt (apps.users.models.LoginEvent)."""
+type LoginEventType {
+  id: ID!
+  createdAt: DateTime!
+
+  """'success', 'failed', 'blocked' or 'mfa_failed'"""
+  event: String!
+  eventLabel: String!
+
+  """'app' or 'admin'"""
+  source: String!
+
+  """What was typed, even when no account uses it"""
+  email: String!
+
+  """The matching account's name, if any"""
+  userName: String
+  ip: String
+  userAgent: String!
+  reason: String!
+}
+
+type LoginActivitySummaryType {
+  succeeded: Int!
+  failed: Int!
+  blocked: Int!
+  mfaFailed: Int!
+
+  """IP addresses with a failed or blocked attempt"""
+  uniqueIps: Int!
+
+  """IP addresses with the most failed or blocked attempts"""
+  topIps: [LoginCountType!]!
+
+  """Emails (user names) tried most in failed or blocked attempts"""
+  topEmails: [LoginCountType!]!
+
+  """Emails and IP addresses locked out right now, whatever the date range"""
+  lockedOut: [LockoutType!]!
+}
+
+type LockoutType {
+  """'email' or 'ip'"""
+  kind: String!
+  value: String!
+  until: DateTime!
 }
 
 """Debugging information for the current query."""

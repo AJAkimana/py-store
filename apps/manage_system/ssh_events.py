@@ -111,13 +111,20 @@ def save_entries(lines: Iterable[str]) -> int:
 def import_from_journal(cursor_file: str, unit: str = 'ssh') -> int:
 	"""
 	Read new `journalctl -u <unit>` entries since the cursor in cursor_file and save them.
-	journalctl updates cursor_file itself. Without one, it reads the whole journal.
+	journalctl updates cursor_file itself, but only when it finishes. Without one (first run) it reads
+	only the retention period: older rows would be purged anyway, and a full journal on a server that
+	bots hit all day can take longer than the timeout. A run that times out never writes the cursor, so
+	every following run would start from scratch and time out again.
 	"""
 	command = ['journalctl', '-u', unit, '-o', 'json', '--no-pager', '-q', f'--cursor-file={cursor_file}']
+	if not os.path.exists(cursor_file):
+		command.append(f'--since=-{settings.LOGIN_EVENT_RETENTION_DAYS}d')
 	try:
 		result = subprocess.run(command, capture_output=True, text=True, timeout=300, check=False)
 	except FileNotFoundError as error:
 		raise SshImportError('journalctl not found: run this on the server') from error
+	except subprocess.TimeoutExpired as error:
+		raise SshImportError(f'journalctl took more than {error.timeout:.0f}s: {" ".join(command)}') from error
 	if result.returncode != 0:
 		raise SshImportError(f'journalctl failed ({result.returncode}): {result.stderr.strip()[:500]} '
 							 '(does this user have journal access? see deploy/ssh-events.service)')

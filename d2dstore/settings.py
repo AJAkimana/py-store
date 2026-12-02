@@ -189,6 +189,19 @@ FRONTEND_URL = os.getenv('FRONTEND_URL', '').rstrip('/')
 # How long an invited user's temporary password works
 INVITE_PASSWORD_VALID_DAYS = int(os.getenv('INVITE_PASSWORD_VALID_DAYS', '7'))
 
+# Sign-in protection (apps/users/login_activity.py). After LOGIN_MAX_ATTEMPTS failed sign-ins
+# within LOGIN_LOCKOUT_MINUTES, from one IP address or for one email, further attempts are refused
+# until the oldest of those failures is LOGIN_LOCKOUT_MINUTES old.
+LOGIN_MAX_ATTEMPTS = int(os.getenv('LOGIN_MAX_ATTEMPTS', '3'))
+LOGIN_LOCKOUT_MINUTES = int(os.getenv('LOGIN_LOCKOUT_MINUTES', '15'))
+# Sign-in history older than this is deleted by the 'purge_login_events' job
+LOGIN_EVENT_RETENTION_DAYS = int(os.getenv('LOGIN_EVENT_RETENTION_DAYS', '90'))
+# Where import_ssh_events keeps its place in the journal (apps/manage_system/ssh_events.py).
+# A lost file is harmless: the next import re-reads the journal and skips entries it already has.
+SSH_EVENTS_CURSOR_FILE = os.getenv('SSH_EVENTS_CURSOR_FILE') or os.path.join(BASE_DIR, '.ssh-journal-cursor')
+# Who is emailed when an IP address or an email gets locked out; empty sends nothing
+SECURITY_ALERT_EMAIL = os.getenv('SECURITY_ALERT_EMAIL', '').strip()
+
 AUTHENTICATION_BACKENDS = [
 	# graphql_jwt's backend, plus rejecting tokens issued before a password reset
 	'apps.users.backends.SessionAwareJSONWebTokenBackend',
@@ -264,6 +277,7 @@ CRONJOBS = [
 	('0 20 * * 7', 'app_utils.background_task.send_weekly_summary'),
 	('0 21 * * *', 'app_utils.background_task.send_monthly_summary'),
 	('30 21 31 12 *', 'app_utils.background_task.send_yearly_summary'),
+	('0 3 * * *', 'app_utils.background_task.purge_login_events'),
 ]
 
 # Security headers and cookies default to secure when DEBUG is off; an explicit env value still wins.

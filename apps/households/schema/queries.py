@@ -5,9 +5,10 @@ from graphql_jwt.decorators import login_required, superuser_required
 from app_utils.model_types.store import HouseholdMemberType, HouseholdType
 from apps.household_members.models import HouseholdMember
 from apps.households.models import Household
+from apps.households.schema.currency import CurrencyChangeQuery
 
 
-class HouseholdQuery(graphene.ObjectType):
+class HouseholdQuery(CurrencyChangeQuery, graphene.ObjectType):
 	my_household_memberships = graphene.List(HouseholdMemberType)
 	households = graphene.List(HouseholdType)
 

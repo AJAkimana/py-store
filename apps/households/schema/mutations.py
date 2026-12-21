@@ -5,6 +5,7 @@ from graphql_jwt.decorators import login_required
 from app_utils.model_types.store import HouseholdType
 from apps.household_members.models import HouseholdMember
 from apps.households.models import Household
+from apps.households.schema.currency import CurrencyChangeMutations
 from apps.users.currencies import sync_member_settings
 
 
@@ -40,5 +41,5 @@ class CreateHousehold(CreateEditHousehold):
 		return CreateHousehold(message='Successfully saved', household=new_household)
 
 
-class HouseholdMutations(graphene.ObjectType):
+class HouseholdMutations(CurrencyChangeMutations, graphene.ObjectType):
 	create_household = CreateHousehold.Field()

@@ -37,6 +37,14 @@ type AppQuery {
   Active budgets covering a date (today by default). Budgets may overlap.
   """
   activeBudgets(householdId: ID, date: Date): [BudgetType!]!
+
+  """What changing the base currency would convert, before confirming it."""
+  baseCurrencyChangePreview(
+    """ISO code of the new base currency"""
+    currency: String!
+    householdId: ID
+  ): BaseCurrencyChangePreviewType
+  baseCurrencyChanges(householdId: ID): [BaseCurrencyChangeType!]!
   myHouseholdMemberships: [HouseholdMemberType]
   households: [HouseholdType]
   dbBackup: DbBackupType
@@ -517,6 +525,75 @@ type BudgetPaginatorType {
   pageData: [BudgetType!]
 }
 
+type BaseCurrencyChangePreviewType {
+  fromCurrency: CurrencyType!
+  toCurrency: CurrencyType!
+  rates: [CurrencyRateType!]!
+  counts: [ConvertedCountType!]!
+  totalsBefore: MoneyTotalsType!
+  totalsAfter: MoneyTotalsType!
+
+  """While not empty the change is refused"""
+  blockers: [ChangeBlockerType!]!
+
+  """Pass to changeBaseCurrency within 30 minutes; empty while blocked"""
+  token: String
+}
+
+type CurrencyRateType {
+  """ISO code converted from"""
+  currency: String!
+
+  """Units of the new base currency per 1 currency"""
+  rate: Float!
+  date: Date!
+}
+
+type ConvertedCountType {
+  """
+  transactions | assets | asset_details | budget_items | budget_allocations
+  """
+  kind: String!
+
+  """Typed in the new currency: back to what was typed"""
+  exact: Int!
+
+  """Saved while the new currency was the base: at the rate saved then"""
+  savedRate: Int!
+
+  """Converted at today's rate"""
+  currentRate: Int!
+  total: Int!
+}
+
+type MoneyTotalsType {
+  income: Float!
+  expenses: Float!
+  assets: Float!
+
+  """Planned in budgets"""
+  planned: Float!
+}
+
+type ChangeBlockerType {
+  member: String!
+
+  """Their other household"""
+  household: String!
+}
+
+type BaseCurrencyChangeType {
+  id: ID!
+  fromCurrency: CurrencyType!
+  toCurrency: CurrencyType!
+  rates: [CurrencyRateType!]!
+  counts: [ConvertedCountType!]!
+  totalsBefore: MoneyTotalsType!
+  totalsAfter: MoneyTotalsType!
+  changedBy: String
+  createdAt: DateTime!
+}
+
 type DbBackupType {
   message: String
 }
@@ -890,6 +967,17 @@ type AppMutations {
   """
   copyBudget(endDate: Date!, householdId: ID, id: ID!, name: String!, startDate: Date!): CopyBudget
   deleteBudget(householdId: ID, id: ID!): DeleteBudget
+
+  """
+  Convert every amount of the household into a new base currency, with the rates of a
+  preview (baseCurrencyChangePreview).
+  """
+  changeBaseCurrency(
+    householdId: ID
+
+    """The preview's token"""
+    token: String!
+  ): ChangeBaseCurrency
 
   """
   Mutation to create a household. Inherits from 'CreateEditHousehold' class
@@ -1289,6 +1377,16 @@ type CopyBudget {
 
 type DeleteBudget {
   message: String
+}
+
+"""
+Convert every amount of the household into a new base currency, with the rates of a
+preview (baseCurrencyChangePreview).
+"""
+type ChangeBaseCurrency {
+  message: String
+  change: BaseCurrencyChangeType
+  household: HouseholdType
 }
 
 """

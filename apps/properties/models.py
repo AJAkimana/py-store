@@ -1,13 +1,17 @@
 from django.db import models
 from app_utils.constants import AMOUNT_TYPES
 from apps.households.models import Household
-from d2dstore.models import BaseModel
+from apps.users.currencies import base_currency_for
 from apps.users.models import User
+from d2dstore.models import MONEY_DECIMAL_PLACES, MONEY_MAX_DIGITS, BaseModel, MoneyMixin
 
 
-class Property(BaseModel):
+class Property(MoneyMixin, BaseModel):
+	MONEY_FIELD = 'price'
+
 	name = models.CharField(blank=False, max_length=50)
-	price = models.FloatField(blank=False)
+	# In the household's base currency; MoneyMixin keeps the price as typed
+	price = models.DecimalField(max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES)
 	description = models.CharField(max_length=255, default='Asset')
 	cover_image = models.CharField(
 		max_length=255, default='/images/products/product_1.png')
@@ -19,6 +23,9 @@ class Property(BaseModel):
 
 	def __str__(self):
 		return self.name
+
+	def money_base_currency(self):
+		return base_currency_for(user_id=self.owner_id, household_id=self.household_id)
 
 	class Meta:
 		db_table = "properties"
@@ -38,9 +45,10 @@ class Property(BaseModel):
 	display_detail.short_description = 'Transactions(IN/OUT)'
 
 
-class PropDetail(BaseModel):
+class PropDetail(MoneyMixin, BaseModel):
 	title = models.CharField(max_length=255, blank=False)
-	amount = models.FloatField(blank=False)
+	# In the property's base currency; MoneyMixin keeps the amount as typed
+	amount = models.DecimalField(max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES)
 	type = models.CharField(choices=AMOUNT_TYPES,
 													default='out', blank=False, max_length=10)
 	property = models.ForeignKey(
@@ -48,6 +56,12 @@ class PropDetail(BaseModel):
 
 	def __str__(self):
 		return self.title
+
+	def money_base_currency(self):
+		prop = self.property
+		if prop is None:
+			return base_currency_for()
+		return base_currency_for(user_id=prop.owner_id, household_id=prop.household_id)
 
 	class Meta:
 		ordering = ['title']

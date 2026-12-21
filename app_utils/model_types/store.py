@@ -7,12 +7,15 @@ from apps.household_members.models import HouseholdMember
 from apps.households.models import Household
 from apps.manage_system.models import Salary
 from apps.stores.models import Store, RecurringStore
+from app_utils.model_types.money import MoneyFields
 
 
-class StoreType(DjangoObjectType):
+class StoreType(MoneyFields, DjangoObjectType):
 	class Meta:
 		model = Store
-		exclude = ('budget_item',)
+		fields = '__all__'
+
+	amount = graphene.Float(required=True)
 
 	item = graphene.Field(BudgetItemType, description='The budget item this expense is for')
 	budget = graphene.Field(BudgetType, description='The budget this expense counts toward')

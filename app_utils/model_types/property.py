@@ -2,15 +2,19 @@
 import graphene
 from graphene_django import DjangoObjectType
 from apps.properties.models import Property, PropDetail
+from app_utils.model_types.money import MoneyFields
 
 
-class DetailType(DjangoObjectType):
+class DetailType(MoneyFields, DjangoObjectType):
+	amount = graphene.Float(required=True)
+
 	class Meta:
 		model = PropDetail
 		fields = '__all__'
 
 
-class PropertyType(DjangoObjectType):
+class PropertyType(MoneyFields, DjangoObjectType):
+	price = graphene.Float(required=True)
 	details_counts = graphene.Int()
 	details_ins = graphene.Int()
 	details_outs = graphene.Int()

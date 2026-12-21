@@ -11,12 +11,12 @@ from graphql import GraphQLError
 from graphql_jwt.shortcuts import get_token, create_refresh_token, get_refresh_token
 from graphql_jwt.exceptions import JSONWebTokenError
 from graphql_jwt.settings import jwt_settings
-from app_utils.database import get_model_object
 from app_utils.emailing.auth_email import send_test_email
-from apps.users.models import User, UserSettings, Currency, MfaMethod, MfaChallengePurpose, LoginEventType
+from apps.users.models import User, UserSettings, MfaMethod, MfaChallengePurpose, LoginEventType
 from apps.users.session import issue_session, revoke_refresh_tokens, current_refresh_token, end_all_sessions
 from app_utils.model_types.user import UserType, MfaStatusType, TotpSetupType, ManagedUserType
 from apps.users import login_activity, mfa, password_reset, user_management
+from apps.users.currencies import user_base_currency
 
 APPEARANCE_FIELDS = ('theme_mode', 'primary_color', 'secondary_color')
 
@@ -280,8 +280,9 @@ class SendConfirmationEmail(graphene.Mutation):
 
 class ConfigureUserSettings(graphene.Mutation):
 	"""
-	This mutation is used to configure user settings like notifications, alert thresholds,
-	default currency and appearance (theme mode and accent colors).
+	This mutation is used to configure user settings like notifications, alert thresholds
+	and appearance (theme mode and accent colors). The base currency isn't set here: it is a
+	copy of the household's (apps/users/currencies.py).
 	"""
 	message = graphene.String()
 
@@ -293,7 +294,6 @@ class ConfigureUserSettings(graphene.Mutation):
 		push_notifications = graphene.Boolean(required=False)
 		budget_alerts_enabled = graphene.Boolean(required=False)
 		budget_alert_threshold = graphene.Int(required=False)
-		default_currency = graphene.String(required=False)
 		theme_mode = graphene.String(required=False)
 		primary_color = graphene.String(required=False)
 		secondary_color = graphene.String(required=False)
@@ -303,13 +303,11 @@ class ConfigureUserSettings(graphene.Mutation):
 		user = info.context.user
 
 		if not hasattr(user, 'settings'):
-			user.settings = UserSettings(user=user)
+			user.settings = UserSettings(user=user, base_currency=user_base_currency(user.id))
 		for key, value in kwargs.items():
 			if value is not None:
 				new_value = value
-				if key == 'default_currency':
-					new_value = get_model_object(Currency, 'id', value)
-				elif key in ('primary_color', 'secondary_color'):
+				if key in ('primary_color', 'secondary_color'):
 					new_value = value.lower()
 				setattr(user.settings, key, new_value)
 

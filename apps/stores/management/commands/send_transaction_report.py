@@ -30,7 +30,7 @@ class Command(BaseCommand):
 			os.makedirs(preview_dir, exist_ok=True)
 
 		users = User.objects.filter(is_active=True, is_verified=True).select_related(
-			'settings', 'settings__default_currency').order_by('email')
+			'settings', 'settings__base_currency').order_by('email')
 		if options['email']:
 			users = users.filter(email__iexact=options['email'])
 			if not users.exists():

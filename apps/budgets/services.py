@@ -17,8 +17,9 @@ from graphql import GraphQLError
 from apps.budgets.models import Budget, BudgetAllocation, BudgetItem, BudgetStatus
 from apps.budgets.owner import BudgetOwner
 from apps.stores.models import Store
+from d2dstore.models import MONEY_DECIMAL_PLACES, MONEY_MAX_DIGITS
 
-MONEY = DecimalField(max_digits=14, decimal_places=2)
+MONEY = DecimalField(max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES)
 ZERO = Value(Decimal('0'), output_field=MONEY)
 
 

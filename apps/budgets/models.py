@@ -22,7 +22,8 @@ from django.db.models.functions import Lower
 
 from apps.households.models import Household
 from apps.users.models import User
-from d2dstore.models import BaseModel
+from apps.users.currencies import base_currency_for
+from d2dstore.models import MONEY_DECIMAL_PLACES, MONEY_MAX_DIGITS, BaseModel, MoneyMixin
 
 ALIVE = Q(deleted_at__isnull=True)
 USER_OWNED = Q(user__isnull=False, household__isnull=True)
@@ -45,13 +46,16 @@ class BudgetStatus(models.TextChoices):
 	CLOSED = 'closed', 'Closed'
 
 
-class BudgetItem(BaseModel):
+class BudgetItem(MoneyMixin, BaseModel):
 	"""A budget item: system-wide (no owner), owned by a user or a household (recurring),
-	or owned and scoped to a single budget."""
+	or owned and scoped to a single budget. default_amount is in the owner's base currency;
+	system items' in SYSTEM_CURRENCY."""
+	MONEY_FIELD = 'default_amount'
+
 	name = models.CharField(max_length=100)
 	description = models.TextField(blank=True, default='')
 	default_amount = models.DecimalField(
-		max_digits=14, decimal_places=2, default=0,
+		max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES, default=0,
 		help_text='Pre-fills allocations when this item is added to a budget.')
 	is_active = models.BooleanField(default=True)
 	user = models.ForeignKey(
@@ -98,6 +102,11 @@ class BudgetItem(BaseModel):
 
 	def __str__(self):
 		return self.name
+
+	def money_base_currency(self):
+		if not (self.user_id or self.household_id) and self.budget_id:
+			return self.budget.money_base_currency()
+		return base_currency_for(user_id=self.user_id, household_id=self.household_id)
 
 
 class ItemActivation(BaseModel):
@@ -160,12 +169,17 @@ class Budget(BaseModel):
 	def __str__(self):
 		return f'{self.name} ({self.start_date} → {self.end_date})'
 
+	def money_base_currency(self):
+		"""The base currency of the budget's money (it has none of its own)."""
+		return base_currency_for(user_id=self.user_id, household_id=self.household_id)
 
-class BudgetAllocation(BaseModel):
-	"""The amount a budget plans for one item, e.g. November budget: Transport = 50,000."""
+
+class BudgetAllocation(MoneyMixin, BaseModel):
+	"""The amount a budget plans for one item, e.g. November budget: Transport = 50,000,
+	in the budget owner's base currency."""
 	budget = models.ForeignKey(Budget, related_name='allocations', on_delete=models.CASCADE)
 	item = models.ForeignKey(BudgetItem, related_name='allocations', on_delete=models.PROTECT)
-	amount = models.DecimalField(max_digits=14, decimal_places=2)
+	amount = models.DecimalField(max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES)
 
 	class Meta:
 		db_table = 'budgets_allocation'
@@ -178,6 +192,9 @@ class BudgetAllocation(BaseModel):
 
 	def __str__(self):
 		return f'{self.budget.name}: {self.item.name} = {self.amount}'
+
+	def money_base_currency(self):
+		return self.budget.money_base_currency()
 
 
 class BudgetAlertLevel(models.TextChoices):

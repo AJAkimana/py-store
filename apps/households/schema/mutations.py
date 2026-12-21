@@ -5,6 +5,7 @@ from graphql_jwt.decorators import login_required
 from app_utils.model_types.store import HouseholdType
 from apps.household_members.models import HouseholdMember
 from apps.households.models import Household
+from apps.users.currencies import sync_member_settings
 
 
 class CreateEditHousehold(graphene.Mutation):
@@ -30,9 +31,11 @@ class CreateHousehold(CreateEditHousehold):
 		has_created = HouseholdMember.objects.filter(user=user, household__name=kwargs['name']).first()
 		if has_created:
 			raise GraphQLError('You have already set a household')
-		new_household = Household.objects.create(**kwargs)
+		# Created by the user, so it starts in their base currency
+		new_household = Household.objects.create(**kwargs, created_by=user)
 
 		new_household.members.add(user, through_defaults={'access_level': 1})
+		sync_member_settings(new_household, [user.id])
 
 		return CreateHousehold(message='Successfully saved', household=new_household)
 

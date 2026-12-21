@@ -9,7 +9,9 @@ from django.contrib.auth.models import PermissionsMixin
 from django.utils.translation import gettext_lazy as _
 
 from apps.users.manager import UserManager
-from d2dstore.models import BaseModel
+# Rates are never rounded to a currency's decimals; 12 places keep RWF -> KWD (about 0.0002)
+# to 9 significant digits. Money records store their rate with the same precision.
+from d2dstore.models import RATE_DECIMAL_PLACES, RATE_MAX_DIGITS, BaseModel
 
 
 class User(AbstractBaseUser, PermissionsMixin):
@@ -100,7 +102,7 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 class Currency(BaseModel):
 	"""
-	A minimal ISO-4217 currency model for populating the Default Currency select.
+	A minimal ISO-4217 currency model: the currencies amounts can be typed in or stored in.
 	Seed with common currencies (USD/EUR/GBP, etc.).
 	"""
 	code = models.CharField(max_length=3, unique=True, help_text="ISO 4217 code, e.g., USD, EUR, GBP.")
@@ -116,12 +118,6 @@ class Currency(BaseModel):
 
 	def __str__(self) -> str:
 		return f"{self.code} - {self.name}"
-
-
-# Rates are never rounded to a currency's decimals; 12 places keep RWF -> KWD (about 0.0002)
-# to 9 significant digits. Money records store their rate with the same precision.
-RATE_MAX_DIGITS = 28
-RATE_DECIMAL_PLACES = 12
 
 
 class ExchangeRate(BaseModel):
@@ -203,14 +199,15 @@ class UserSettings(BaseModel):
 		help_text="Trigger alert at this percent of budget used (1–100).",
 	)
 
-	# Currency settings
-	default_currency = models.ForeignKey(
+	# A copy of the user's household base currency (apps/users/currencies.py), which every
+	# amount of theirs is in. Changed only together with the household's, never on its own.
+	base_currency = models.ForeignKey(
 		Currency,
 		on_delete=models.PROTECT,
-		related_name="default_users_currency",
+		related_name="+",
 		null=True,
 		blank=True,
-		help_text="User's default currency for amounts and budgets.",
+		help_text="The household base currency every amount is stored in.",
 	)
 
 	# Appearance

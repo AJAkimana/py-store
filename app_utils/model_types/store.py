@@ -84,12 +84,12 @@ class HouseholdPaginatorType(PaginatorType):
 
 class MonthType(graphene.ObjectType):
 	label = graphene.String()
-	value = graphene.Int()
+	value = graphene.Float()
 
 
 class StoreRatioType(graphene.ObjectType):
-	inflow = graphene.Int()
-	outflow = graphene.Int()
+	inflow = graphene.Float()
+	outflow = graphene.Float()
 	percent = graphene.Float()
 
 

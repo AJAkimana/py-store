@@ -16,8 +16,8 @@ class DetailType(MoneyFields, DjangoObjectType):
 class PropertyType(MoneyFields, DjangoObjectType):
 	price = graphene.Float(required=True)
 	details_counts = graphene.Int()
-	details_ins = graphene.Int()
-	details_outs = graphene.Int()
+	details_ins = graphene.Float()
+	details_outs = graphene.Float()
 
 	class Meta:
 		model = Property
@@ -37,7 +37,7 @@ class PropertyType(MoneyFields, DjangoObjectType):
 
 class PropertyDetailType(graphene.ObjectType):
 	count = graphene.Int()
-	total_amount = graphene.Int()
+	total_amount = graphene.Float()
 
 
 class PropPaginatorType(graphene.ObjectType):

@@ -65,7 +65,7 @@ class SummaryCommandTests(TestCase):
 
 	def test_currency_code(self):
 		currency = Currency.objects.create(code='RWF', name='Rwandan Franc')
-		UserSettings.objects.create(user=self.user, default_currency=currency)
+		UserSettings.objects.create(user=self.user, base_currency=currency)
 		make_store(self.user, 1500, SUNDAY)
 		run()
 		html = mail.outbox[0].alternatives[0][0]

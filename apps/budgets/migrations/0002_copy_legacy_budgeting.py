@@ -1,14 +1,17 @@
 from django.db import migrations
 
+LEGACY_MODELS = ('DefaultBudgetLine', 'UserDefaultBudgetLine', 'UserBudgetLine', 'Budget', 'BudgetItem')
+
 
 def forwards(apps, schema_editor):
-	from apps.budgets.legacy import migrate_legacy_budgeting
-	migrate_legacy_budgeting(apps, schema_editor)
-
-
-def backwards(apps, schema_editor):
-	from apps.budgets.legacy import undo_legacy_budgeting
-	undo_legacy_budgeting(apps, schema_editor)
+	"""This copied the legacy `apps.budgeting` data into this app. The copy code was removed with
+	legacy budgeting; every database that had legacy data has run it. A database that still
+	holds legacy data here hasn't: refuse rather than drop that data later."""
+	for name in LEGACY_MODELS:
+		if apps.get_model('budgeting', name)._base_manager.exists():
+			raise RuntimeError(
+				'Legacy budgeting data was never copied into budgets. Deploy a release from before '
+				'legacy budgeting was removed and run its migrations first.')
 
 
 class Migration(migrations.Migration):
@@ -20,5 +23,5 @@ class Migration(migrations.Migration):
 	]
 
 	operations = [
-		migrations.RunPython(forwards, backwards),
+		migrations.RunPython(forwards, migrations.RunPython.noop),
 	]

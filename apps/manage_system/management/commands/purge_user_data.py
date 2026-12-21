@@ -63,7 +63,6 @@ def build_plan(user: User, solo: list) -> list:
 	owned = Q(user=user) | Q(household__in=solo)
 	budgets = _ids('budgets.Budget', owned)
 	budget_items = _ids('budgets.BudgetItem', owned)  # never system items: those have no owner
-	legacy_budgets = _ids('budgeting.Budget', owned)
 	properties = _ids('properties.Property', Q(owner=user) | Q(household__in=solo))
 	behaviors = _ids('behavior_ip.Behavior', owned)
 
@@ -74,10 +73,6 @@ def build_plan(user: User, solo: list) -> list:
 		('budgets.ItemActivation', owned | Q(item__in=budget_items)),
 		('budgets.Budget', Q(pk__in=budgets)),
 		('budgets.BudgetItem', Q(pk__in=budget_items)),
-		('budgeting.BudgetItem', Q(user=user) | Q(budget__in=legacy_budgets)),
-		('budgeting.Budget', Q(pk__in=legacy_budgets)),
-		('budgeting.UserBudgetLine', Q(user=user)),
-		('budgeting.UserDefaultBudgetLine', Q(user=user)),
 		('properties.PropDetail', Q(property__in=properties)),
 		('properties.Property', Q(pk__in=properties)),
 		('behavior_ip.BehaviorScore', Q(behavior__in=behaviors)),

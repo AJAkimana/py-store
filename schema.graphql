@@ -437,6 +437,10 @@ type BudgetItemType {
   id: ID!
   name: String!
   description: String
+
+  """
+  Pre-fills allocations, in the viewer's base currency: system items are converted. Empty when no exchange rate is available.
+  """
   defaultAmount: Float
   isActive: Boolean
 

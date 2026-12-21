@@ -14,9 +14,11 @@ from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
 from django.db.models.functions import Cast, Coalesce
 from graphql import GraphQLError
 
+from app_utils.poxies.currency_proxy import round_money
 from apps.budgets.models import Budget, BudgetAllocation, BudgetItem, BudgetStatus
 from apps.budgets.owner import BudgetOwner
 from apps.stores.models import Store
+from apps.users.exchange_rates import RateUnavailable, get_rate
 from d2dstore.models import MONEY_DECIMAL_PLACES, MONEY_MAX_DIGITS
 
 MONEY = DecimalField(max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES)
@@ -338,3 +340,22 @@ def delete_budget_items(budget: Budget) -> None:
 	"""A deleted budget takes its budget-only items with it."""
 	for item in BudgetItem.objects.filter(budget=budget):
 		item.delete()
+
+
+def default_amount_in(item: BudgetItem, currency) -> Optional[Decimal]:
+	"""
+	The item's default amount in `currency` (a Currency), to pre-fill a budget with. Owned items
+	are already in their owner's base currency, which their base currency changes convert. System
+	items are in the currency they were saved in, so they are converted here: back to what was
+	typed when that was `currency`, else at the latest rate. None when no rate is available,
+	so nothing is pre-filled rather than an amount in the wrong currency.
+	"""
+	if not item.is_system or currency.pk == item.entry_base_id:
+		return item.default_amount
+	if currency.pk == item.orig_currency_id:
+		return item.orig_amount
+	try:
+		rate = get_rate(item.entry_base.code, currency.code).rate
+	except (RateUnavailable, ValueError):
+		return None
+	return round_money(item.default_amount * rate, currency.minor_unit)

@@ -12,7 +12,9 @@ from graphql_jwt.shortcuts import get_token, create_refresh_token, get_refresh_t
 from graphql_jwt.exceptions import JSONWebTokenError
 from graphql_jwt.settings import jwt_settings
 from app_utils.emailing.auth_email import send_test_email
-from apps.users.models import User, UserSettings, MfaMethod, MfaChallengePurpose, LoginEventType
+from apps.users.models import (
+	User, UserSettings, MfaMethod, MfaChallengePurpose, LoginEventType,
+)
 from apps.users.session import issue_session, revoke_refresh_tokens, current_refresh_token, end_all_sessions
 from app_utils.model_types.user import UserType, MfaStatusType, TotpSetupType, ManagedUserType
 from apps.users import login_activity, mfa, password_reset, user_management

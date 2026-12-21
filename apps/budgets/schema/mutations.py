@@ -10,13 +10,16 @@ from apps.budgets.owner import resolve_owner
 from apps.budgets.schema.helpers import (
 	clean_text, get_editable_item, get_owned_budget, to_money,
 )
-from apps.budgets.schema.types import AllocationInput, BudgetItemType, BudgetType
+from apps.budgets.schema.types import (
+	AllocationInput, BudgetItemType, BudgetType, viewer_base_currency,
+)
 from apps.budgets.services import (
 	AllocationSpec, change_status, check_item_name, clean_item_name, copy_allocations,
 	delete_budget_items, ensure_editable, make_recurring, owner_of, set_allocations,
 	validate_budget,
 )
 from apps.stores.models import Store
+from d2dstore.models import MoneyError
 
 
 def _allocations(raw):
@@ -28,6 +31,19 @@ def _allocations(raw):
 			amount=to_money(row.amount), item_id=row.item_id, name=row.name,
 			description=row.description, recurring=bool(row.recurring)))
 	return specs
+
+
+def _set_default_amount(info, item, value):
+	"""Owned items' default amounts are in their owner's base currency. A system item's is
+	typed in the admin's base currency and kept in the currency of system items."""
+	amount = to_money(value, 'default amount')
+	if not item.is_system:
+		item.default_amount = amount
+		return
+	try:
+		item.set_money(amount, viewer_base_currency(info))
+	except MoneyError as error:
+		raise GraphQLError(str(error)) from error
 
 
 # --- budget items -------------------------------------------------------------------
@@ -77,7 +93,7 @@ class CreateBudgetItem(graphene.Mutation):
 		if description is not None or not existing:
 			item.description = clean_text(description, 'description', required=False)
 		if default_amount is not None:
-			item.default_amount = to_money(default_amount, 'default amount')
+			_set_default_amount(info, item, default_amount)
 		item.save()
 		return CreateBudgetItem(message='Successfully saved', item=item)
 
@@ -122,7 +138,7 @@ class UpdateBudgetItem(graphene.Mutation):
 		if fields.get('description') is not None:
 			item.description = clean_text(fields['description'], 'description', required=False)
 		if fields.get('default_amount') is not None:
-			item.default_amount = to_money(fields['default_amount'], 'default amount')
+			_set_default_amount(info, item, fields['default_amount'])
 		if fields.get('is_active') is not None:
 			item.is_active = fields['is_active']
 		item.save()

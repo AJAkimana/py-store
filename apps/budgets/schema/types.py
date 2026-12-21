@@ -9,18 +9,30 @@ Money is returned as Float, which is what the UI expects.
 # pylint: disable=no-self-argument  # resolvers get the model instance, not self
 import graphene
 
-from apps.budgets.services import allocations_with_spending, budget_totals
+from apps.budgets.services import allocations_with_spending, budget_totals, default_amount_in
+from apps.users.currencies import user_base_currency
 
 
 def _money(value):
 	return float(value) if value is not None else 0.0
 
 
+def viewer_base_currency(info):
+	"""The signed-in user's base currency, looked up once per request."""
+	currency = getattr(info.context, 'base_currency', None)
+	if currency is None:
+		currency = user_base_currency(info.context.user.id)
+		info.context.base_currency = currency
+	return currency
+
+
 class BudgetItemType(graphene.ObjectType):
 	id = graphene.ID(required=True)
 	name = graphene.String(required=True)
 	description = graphene.String()
-	default_amount = graphene.Float()
+	default_amount = graphene.Float(description=(
+		"Pre-fills allocations, in the viewer's base currency: system items are converted. Empty "
+		'when no exchange rate is available.'))
 	is_active = graphene.Boolean()
 	is_system = graphene.Boolean(description='Managed by admins; users enable it for their account.')
 	kind = graphene.String(
@@ -35,7 +47,10 @@ class BudgetItemType(graphene.ObjectType):
 		return item.kind
 
 	def resolve_default_amount(item, info):
-		return _money(item.default_amount)
+		if not item.is_system:
+			return _money(item.default_amount)
+		amount = default_amount_in(item, viewer_base_currency(info))
+		return None if amount is None else _money(amount)
 
 	def resolve_enabled(item, info):
 		# Set by the resolver that knows the owner (see queries); own items fall back to is_active.

@@ -118,6 +118,36 @@ class Currency(BaseModel):
 		return f"{self.code} - {self.name}"
 
 
+# Rates are never rounded to a currency's decimals; 12 places keep RWF -> KWD (about 0.0002)
+# to 9 significant digits. Money records store their rate with the same precision.
+RATE_MAX_DIGITS = 28
+RATE_DECIMAL_PLACES = 12
+
+
+class ExchangeRate(BaseModel):
+	"""
+	A rate fetched from the currency API, kept so each (base, target, date) is fetched once.
+	`rate` is how many `target` one `base` buys on `date`, the date the API reported.
+	Codes are plain ISO 4217 strings, not Currency rows: the API covers more currencies than
+	are seeded. Read through apps.users.exchange_rates.get_rate.
+	"""
+	base = models.CharField(max_length=3)
+	target = models.CharField(max_length=3)
+	date = models.DateField()
+	rate = models.DecimalField(max_digits=RATE_MAX_DIGITS, decimal_places=RATE_DECIMAL_PLACES)
+
+	class Meta:
+		db_table = 'exchange_rates'
+		ordering = ['-date', 'base', 'target']
+		constraints = [
+			models.UniqueConstraint(fields=['base', 'target', 'date'], name='exchange_rate_unique_day'),
+			models.CheckConstraint(condition=Q(rate__gt=0), name='exchange_rate_positive'),
+		]
+
+	def __str__(self) -> str:
+		return f'1 {self.base} = {self.rate} {self.target} ({self.date})'
+
+
 DEFAULT_PRIMARY_COLOR = '#1976d2'
 DEFAULT_SECONDARY_COLOR = '#0288d1'
 hex_color_validator = RegexValidator(r'^#[0-9a-fA-F]{6}$', 'Enter a color as #rrggbb.')

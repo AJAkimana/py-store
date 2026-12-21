@@ -27,6 +27,7 @@ from app_utils.emailing.auth_email import (
 )
 from app_utils.emailing.background import send_after_commit
 from apps.households.models import Household
+from apps.users.currencies import sync_member_settings
 from apps.users.models import User
 from apps.users.session import end_all_sessions
 from d2dstore.logger import logger
@@ -155,6 +156,7 @@ def create_user(actor: User, **fields) -> tuple:
 		user.save()
 		household = Household.objects.create(name=f"{user.first_name}'s household", created_by=user)
 		household.members.add(user, through_defaults={'access_level': HOUSEHOLD_ADMIN_ACCESS_LEVEL})
+		sync_member_settings(household, [user.id])
 
 	# Outside the transaction so a mail failure doesn't undo the account; the admin can resend
 	return user, _issue_invite(user)

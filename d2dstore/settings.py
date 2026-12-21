@@ -189,6 +189,10 @@ FRONTEND_URL = os.getenv('FRONTEND_URL', '').rstrip('/')
 # How long an invited user's temporary password works
 INVITE_PASSWORD_VALID_DAYS = int(os.getenv('INVITE_PASSWORD_VALID_DAYS', '7'))
 
+# Currency of money with no owner (system budget items) and of new households
+# (apps/users/currencies.py)
+SYSTEM_CURRENCY = (os.getenv('SYSTEM_CURRENCY', '').strip() or 'RWF').upper()
+
 # Sign-in protection (apps/users/login_activity.py). After LOGIN_MAX_ATTEMPTS failed sign-ins
 # within LOGIN_LOCKOUT_MINUTES, from one IP address or for one email, further attempts are refused
 # until the oldest of those failures is LOGIN_LOCKOUT_MINUTES old.

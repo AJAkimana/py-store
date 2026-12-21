@@ -18,8 +18,8 @@ def app_url(path: str) -> str:
 
 
 def currency_code(settings) -> str:
-	"""The user's default currency code, or '' when they haven't picked one."""
-	currency = getattr(settings, 'default_currency', None)
+	"""The user's base currency code (their household's), or '' when there is none."""
+	currency = getattr(settings, 'base_currency', None)
 	return currency.code if currency else ''
 
 

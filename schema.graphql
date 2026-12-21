@@ -218,8 +218,8 @@ type UserSettingsType {
   """Trigger alert at this percent of budget used (1–100)."""
   budgetAlertThreshold: Int!
 
-  """User's default currency for amounts and budgets."""
-  defaultCurrency: CurrencyType
+  """The household base currency every amount is stored in."""
+  baseCurrency: CurrencyType
 
   """Light or dark interface."""
   themeMode: String!
@@ -256,9 +256,6 @@ type CurrencyType {
   """Number of decimal places, typically 2."""
   minorUnit: Int!
   isActive: Boolean!
-
-  """User's default currency for amounts and budgets."""
-  defaultUsersCurrency: [UserSettingsType!]!
 }
 
 type HouseholdType {
@@ -270,6 +267,9 @@ type HouseholdType {
   description: String!
   createdBy: UserType
   members: [UserType!]!
+
+  """The currency every amount of the household is stored in."""
+  baseCurrency: CurrencyType!
   properties: [PropertyType!]!
   stores: [StoreType!]!
   family: [HouseholdMemberType!]!
@@ -281,6 +281,24 @@ type PropertyType {
   createdAt: DateTime
   updatedAt: DateTime
   deletedAt: DateTime
+
+  """The amount as typed, in origCurrency."""
+  origAmount: Float!
+
+  """The currency the amount was typed in."""
+  origCurrency: CurrencyType!
+
+  """The owner's base currency when the record was saved."""
+  entryBase: CurrencyType!
+
+  """Units of entryBase per 1 origCurrency, as saved."""
+  entryRate: Float!
+
+  """Units of the current base currency per 1 origCurrency."""
+  rate: Float!
+
+  """The day of the rate used; empty when none was needed."""
+  rateDate: Date
   name: String!
   price: Float!
   description: String!
@@ -295,11 +313,36 @@ type PropertyType {
   detailsOuts: Int
 }
 
+"""
+The `Date` scalar type represents a Date
+value as specified by
+[iso8601](https://en.wikipedia.org/wiki/ISO_8601).
+"""
+scalar Date
+
 type DetailType {
   id: UUID!
   createdAt: DateTime
   updatedAt: DateTime
   deletedAt: DateTime
+
+  """The amount as typed, in origCurrency."""
+  origAmount: Float!
+
+  """The currency the amount was typed in."""
+  origCurrency: CurrencyType!
+
+  """The owner's base currency when the record was saved."""
+  entryBase: CurrencyType!
+
+  """Units of entryBase per 1 origCurrency, as saved."""
+  entryRate: Float!
+
+  """Units of the current base currency per 1 origCurrency."""
+  rate: Float!
+
+  """The day of the rate used; empty when none was needed."""
+  rateDate: Date
   title: String!
   amount: Float!
   type: PropertiesPropDetailTypeChoices!
@@ -320,6 +363,24 @@ type StoreType {
   createdAt: DateTime
   updatedAt: DateTime
   deletedAt: DateTime
+
+  """The amount as typed, in origCurrency."""
+  origAmount: Float!
+
+  """The currency the amount was typed in."""
+  origCurrency: CurrencyType!
+
+  """The owner's base currency when the record was saved."""
+  entryBase: CurrencyType!
+
+  """Units of entryBase per 1 origCurrency, as saved."""
+  entryRate: Float!
+
+  """Units of the current base currency per 1 origCurrency."""
+  rate: Float!
+
+  """The day of the rate used; empty when none was needed."""
+  rateDate: Date
   amount: Float!
   recordType: StoresStoreRecordTypeChoices!
   isProperty: Boolean!
@@ -349,13 +410,6 @@ enum StoresStoreRecordTypeChoices {
   """Online"""
   ONLINE
 }
-
-"""
-The `Date` scalar type represents a Date
-value as specified by
-[iso8601](https://en.wikipedia.org/wiki/ISO_8601).
-"""
-scalar Date
 
 type BudgetItemType {
   id: ID!
@@ -882,10 +936,11 @@ type AppMutations {
   sendConfirmationEmail: SendConfirmationEmail
 
   """
-  This mutation is used to configure user settings like notifications, alert thresholds,
-  default currency and appearance (theme mode and accent colors).
+  This mutation is used to configure user settings like notifications, alert thresholds
+  and appearance (theme mode and accent colors). The base currency isn't set here: it is a
+  copy of the household's (apps/users/currencies.py).
   """
-  configureUserSettings(budgetAlertThreshold: Int, budgetAlertsEnabled: Boolean, defaultCurrency: String, emailNotifications: Boolean, monthlySummary: Boolean, primaryColor: String, pushNotifications: Boolean, secondaryColor: String, themeMode: String, weeklySummary: Boolean, yearlySummary: Boolean): ConfigureUserSettings
+  configureUserSettings(budgetAlertThreshold: Int, budgetAlertsEnabled: Boolean, emailNotifications: Boolean, monthlySummary: Boolean, primaryColor: String, pushNotifications: Boolean, secondaryColor: String, themeMode: String, weeklySummary: Boolean, yearlySummary: Boolean): ConfigureUserSettings
 
   """
   Begin adding an authenticator app. Asks for the password again so a stolen
@@ -1262,8 +1317,9 @@ type SendConfirmationEmail {
 }
 
 """
-This mutation is used to configure user settings like notifications, alert thresholds,
-default currency and appearance (theme mode and accent colors).
+This mutation is used to configure user settings like notifications, alert thresholds
+and appearance (theme mode and accent colors). The base currency isn't set here: it is a
+copy of the household's (apps/users/currencies.py).
 """
 type ConfigureUserSettings {
   message: String

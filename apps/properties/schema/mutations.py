@@ -2,6 +2,7 @@ import graphene
 from graphql import GraphQLError
 from graphql_jwt.decorators import login_required
 from apps.properties.models import Property, PropDetail
+from apps.users.currencies import apply_money
 from apps.users.models import User
 from apps.properties.serializers import PropertySerializer, PropDetailSerializer
 from app_utils.model_types.property import PropertyType, DetailType, MsgSerializer
@@ -15,7 +16,13 @@ class CreateProperty(graphene.Mutation):
 
 	class Arguments:
 		name = graphene.String(required=True)
-		price = graphene.Float(required=True)
+		price = graphene.Float(required=True, description='The price as typed, in `currency`')
+		currency = graphene.String(
+			description='ISO code of the currency the amount is in; the base currency when empty')
+		rate = graphene.Float(
+			description='Units of the base currency per 1 `currency`, as the user confirmed it. '
+			'Looked up for today when empty; send it back on edits to keep the rate the '
+			'record was saved with.')
 		description = graphene.String(required=True)
 		cover_image = graphene.String()
 		is_active = graphene.Boolean()
@@ -28,14 +35,14 @@ class CreateProperty(graphene.Mutation):
 		if has_saved:
 			raise GraphQLError('The property already created')
 
+		currency, rate = kwargs.pop('currency', None), kwargs.pop('rate', None)
 		serializer = PropertySerializer(data=kwargs)
-
-		if serializer.is_valid():
-			new_property = serializer.save(owner=user)
-			message = "The property created"
-		else:
-			message = get_errors(serializer.errors)
-			raise GraphQLError(message)
+		if not serializer.is_valid():
+			raise GraphQLError(get_errors(serializer.errors))
+		new_property = Property(**serializer.validated_data, owner=user)
+		apply_money(new_property, new_property.price, currency, rate)
+		new_property.save()
+		message = "The property created"
 
 		return CreateProperty(message=message, property=new_property)
 
@@ -47,7 +54,13 @@ class AddPropDetail(graphene.Mutation):
 	class Arguments:
 		title = graphene.String(required=True)
 		is_inflow = graphene.Boolean(required=True)
-		amount = graphene.Float(required=True)
+		amount = graphene.Float(required=True, description='The amount as typed, in `currency`')
+		currency = graphene.String(
+			description='ISO code of the currency the amount is in; the base currency when empty')
+		rate = graphene.Float(
+			description='Units of the base currency per 1 `currency`, as the user confirmed it. '
+			'Looked up for today when empty; send it back on edits to keep the rate the '
+			'record was saved with.')
 		property_id = graphene.UUID(required=True)
 
 	@login_required
@@ -55,12 +68,15 @@ class AddPropDetail(graphene.Mutation):
 		the_property = get_model_object(Property, 'id', property_id, manager_query=info.context.user.properties)
 
 		kwargs['type'] = 'in' if kwargs['is_inflow'] else 'out'
+		currency, rate = kwargs.pop('currency', None), kwargs.pop('rate', None)
 		serializer = PropDetailSerializer(data=kwargs)
 
 		if not serializer.is_valid():
 			message = get_errors(serializer.errors)
 			raise GraphQLError(message)
-		new_detail = serializer.save(property_id=the_property.id)
+		new_detail = PropDetail(**serializer.validated_data, property=the_property)
+		apply_money(new_detail, new_detail.amount, currency, rate)
+		new_detail.save()
 		message = 'The prop detail has successfully added'
 
 		return AddPropDetail(message=message, new_detail=new_detail)
@@ -75,7 +91,13 @@ class UpdatePropDetail(graphene.Mutation):
 		property_id = graphene.UUID(required=True)
 		title = graphene.String(required=True)
 		is_inflow = graphene.Boolean(required=True)
-		amount = graphene.Float(required=True)
+		amount = graphene.Float(required=True, description='The amount as typed, in `currency`')
+		currency = graphene.String(
+			description='ISO code of the currency the amount is in; the base currency when empty')
+		rate = graphene.Float(
+			description='Units of the base currency per 1 `currency`, as the user confirmed it. '
+			'Looked up for today when empty; send it back on edits to keep the rate the '
+			'record was saved with.')
 
 	@login_required
 	def mutate(self, info, prop_detail_id, **kwargs):
@@ -84,15 +106,20 @@ class UpdatePropDetail(graphene.Mutation):
 		the_detail = get_model_object(PropDetail, 'id', prop_detail_id, manager_query=the_property.prop_details)
 
 		kwargs['type'] = 'in' if kwargs['is_inflow'] else 'out'
+		currency, rate = kwargs.pop('currency', None), kwargs.pop('rate', None)
 		serializer = PropDetailSerializer(the_detail, data=kwargs)
 
 		if not serializer.is_valid():
 			message = get_errors(serializer.errors)
 			raise GraphQLError(message)
-		new_detail = serializer.save(property=the_property)
+		for field, value in serializer.validated_data.items():
+			setattr(the_detail, field, value)
+		the_detail.property = the_property
+		apply_money(the_detail, the_detail.amount, currency, rate)
+		the_detail.save()
 		message = 'The prop detail has successfully update'
 
-		return UpdatePropDetail(message=message, new_detail=new_detail)
+		return UpdatePropDetail(message=message, new_detail=the_detail)
 
 
 class PropertyMutations(graphene.ObjectType):

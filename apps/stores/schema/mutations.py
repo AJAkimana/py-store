@@ -17,7 +17,13 @@ class CreateEditStore(graphene.Mutation):
 	store = graphene.Field(StoreType)
 
 	class Arguments:
-		amount = graphene.Float(required=True)
+		amount = graphene.Float(required=True, description='The amount as typed, in `currency`')
+		currency = graphene.String(
+			description='ISO code of the currency the amount is in; the base currency when empty')
+		rate = graphene.Float(
+			description='Units of the base currency per 1 `currency`, as the user confirmed it. '
+			'Looked up for the action date when empty; send it back on edits to keep the rate the '
+			'record was saved with.')
 		record_type = graphene.String(required=True)
 		property_id = graphene.String(required=False, default_value=None)
 		item_id = graphene.String(required=False, description='Budget item this expense is for')

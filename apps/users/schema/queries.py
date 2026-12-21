@@ -1,15 +1,19 @@
 import graphene
+from graphql import GraphQLError
 from django.core.paginator import Paginator
 from graphql_jwt.decorators import login_required, \
 	superuser_required
 from app_utils.model_types.user import UserType, \
 	PaginatorManagedUserType, WelcomeType, UserSettingsType, CurrencyType, MfaStatusType, \
-	PaginatorLoginEventType, LoginActivitySummaryType
+	PaginatorLoginEventType, LoginActivitySummaryType, ExchangeRateType
 from app_utils.helpers import PAGINATION_DEFAULT, paginate_data
 from apps.users import login_activity
 from apps.users.mfa import get_mfa_status
 from apps.users.user_management import filter_managed_users
+from apps.users.currencies import find_currency, user_base_currency
+from apps.users.exchange_rates import RateUnavailable, get_rate
 from apps.users.models import Currency, UserSettings
+from d2dstore.models import MoneyError
 
 
 class UserQuery(graphene.ObjectType):
@@ -22,7 +26,13 @@ class UserQuery(graphene.ObjectType):
 		page_count=graphene.Int(),
 		page_number=graphene.Int())
 	user_settings = graphene.Field(UserSettingsType)
-	currencies = graphene.List(CurrencyType)
+	currencies = graphene.List(CurrencyType, description='Currencies amounts can be typed in')
+	exchange_rate = graphene.Field(
+		ExchangeRateType,
+		source=graphene.String(required=True, description='ISO code of the currency typed in'),
+		target=graphene.String(description="ISO code; the user's base currency when empty"),
+		on=graphene.Date(description='The day of the rate; the latest when empty'),
+		description='A rate to suggest in a form; the user may change it before saving.')
 	mfa_status = graphene.Field(MfaStatusType, required=True)
 	login_events = graphene.Field(
 		PaginatorLoginEventType,
@@ -78,4 +88,13 @@ class UserQuery(graphene.ObjectType):
 
 	@login_required
 	def resolve_currencies(self, info, **kwargs):
-		return Currency.objects.all()
+		return Currency.objects.filter(is_active=True)
+
+	@login_required
+	def resolve_exchange_rate(self, info, source, target=None, on=None):
+		target_code = target or user_base_currency(info.context.user.id).code
+		try:
+			found = get_rate(find_currency(source).code, find_currency(target_code).code, on)
+		except (MoneyError, RateUnavailable) as error:
+			raise GraphQLError(str(error)) from error
+		return {'source': found.source, 'target': found.target, 'rate': found.rate, 'date': found.date}

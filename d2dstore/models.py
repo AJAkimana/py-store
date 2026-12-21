@@ -1,5 +1,5 @@
 import uuid
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.db import models
 from django.utils import timezone
@@ -49,7 +49,23 @@ MONEY_DECIMAL_PLACES = 4
 RATE_MAX_DIGITS = 28
 RATE_DECIMAL_PLACES = 12
 
-MONEY_DETAIL_FIELDS = ('orig_amount', 'orig_currency', 'entry_base', 'entry_rate', 'rate', 'rate_date')
+MONEY_DETAIL_FIELDS = (
+	'orig_amount', 'orig_currency', 'entry_base', 'entry_rate', 'rate', 'rate_date')
+_RATE_STEP = Decimal(1).scaleb(-RATE_DECIMAL_PLACES)
+
+
+class MoneyError(ValueError):
+	"""Money that can't be saved; the message is meant for the user."""
+
+
+def _decimal(value, label) -> Decimal:
+	try:
+		number = Decimal(str(value))
+	except (InvalidOperation, ValueError, TypeError) as error:
+		raise MoneyError(f'Invalid {label}') from error
+	if not number.is_finite():
+		raise MoneyError(f'Invalid {label}')
+	return number
 
 
 class MoneyMixin(models.Model):
@@ -106,6 +122,44 @@ class MoneyMixin(models.Model):
 			self.entry_base_id = self.orig_currency_id
 		if self.orig_amount is None or self.rate == 1:
 			self.orig_amount = getattr(self, self.MONEY_FIELD)
+
+	def set_money(self, amount, currency=None, rate=None, on=None):
+		"""
+		Set the money from what the user typed: `amount` in `currency` (a Currency; the base
+		currency when None). Another currency is converted at `rate` (base per 1 `currency`),
+		the rate the user confirmed, or else the rate for the day `on` (latest when None).
+		Each call is a new entry, so entry_base and entry_rate are set too. Raises MoneyError.
+		"""
+		# pylint: disable-next=import-outside-toplevel  # apps.users imports this module
+		from apps.users.exchange_rates import RateUnavailable, get_rate
+		from app_utils.poxies.currency_proxy import round_money  # pylint: disable=import-outside-toplevel
+
+		amount = _decimal(amount, 'amount')
+		base = self.money_base_currency()
+		currency = currency or base
+		rate_date = None
+		if currency.pk == base.pk:
+			# Kept as typed: no conversion, so nothing to round
+			rate, converted = Decimal(1), amount
+		else:
+			if rate is None:
+				try:
+					found = get_rate(currency.code, base.code, on)
+				except (RateUnavailable, ValueError) as error:
+					raise MoneyError(
+						f"No exchange rate from {currency.code} to {base.code} is available right now. "
+						'Enter the rate yourself.') from error
+				rate, rate_date = found.rate, found.date
+			else:
+				rate, rate_date = _decimal(rate, 'rate').quantize(_RATE_STEP), on
+				if rate <= 0:
+					raise MoneyError('The exchange rate must be more than 0')
+			converted = round_money(amount * rate, base.minor_unit)
+
+		setattr(self, self.MONEY_FIELD, converted)
+		self.orig_amount, self.orig_currency = amount, currency
+		self.entry_base, self.entry_rate = base, rate
+		self.rate, self.rate_date = rate, rate_date
 
 	def save(self, *args, **kwargs):
 		self.fill_money_details()

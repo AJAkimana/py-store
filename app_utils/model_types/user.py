@@ -69,6 +69,14 @@ class CurrencyType(DjangoObjectType):
 		fields = '__all__'
 
 
+class ExchangeRateType(graphene.ObjectType):
+	source = graphene.String(required=True)
+	target = graphene.String(required=True)
+	rate = graphene.Float(required=True, description='Units of target per 1 source')
+	date = graphene.Date(required=True, description='The day of the rate: may be the latest rate '
+		'when the API has none for the day asked')
+
+
 class MfaStatusType(graphene.ObjectType):
 	"""The user's two-factor status. Never carries secrets."""
 	enabled = graphene.Boolean(required=True)

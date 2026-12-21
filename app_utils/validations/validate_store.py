@@ -8,6 +8,7 @@ from apps.budgets.owner import BudgetOwner
 from apps.budgets.services import validate_item_usable, validate_transaction_budget
 from apps.properties.models import Property
 from apps.stores.models import Store
+from apps.users.currencies import apply_money
 
 
 class ValidateStore:
@@ -25,6 +26,8 @@ class ValidateStore:
 		item_id = self.store.pop('item_id', None)
 		budget_id = self.store.pop('budget_id', None)
 		notes = self.store.pop('notes', None)
+		currency = self.store.pop('currency', None)
+		rate = self.store.pop('rate', None)
 		self.store.pop('is_recurring', None)
 		store_id = self.store.get('id', None)
 		amount = self.store.get('amount', "")
@@ -68,6 +71,7 @@ class ValidateStore:
 				raise GraphQLError('Invalid asset')
 			store.property = prop
 		self.link_budget(store, budget_id, item_id)
+		apply_money(store, amount, currency, rate, on=store.action_date)
 		with SaveContextManager(store, model=Store):
 			return store
 

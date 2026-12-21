@@ -14,8 +14,10 @@ Money records keep the currency they were typed in too: see d2dstore.models.Mone
 from typing import Optional
 
 from django.conf import settings
+from graphql import GraphQLError
 
 from apps.users.models import Currency, UserSettings
+from d2dstore.models import MoneyError
 
 # Name, symbol and decimal places for currencies created without an admin filling them in
 KNOWN_CURRENCIES = {
@@ -94,3 +96,21 @@ def sync_member_settings(household, user_ids: Optional[list] = None) -> None:
 	for user_id in members.values_list('user_id', flat=True):
 		UserSettings.objects.update_or_create(
 			user_id=user_id, defaults={'base_currency_id': household.base_currency_id})
+
+
+def find_currency(code) -> Currency:
+	"""An active currency by ISO code ('usd' or 'USD'). Raises MoneyError for any other."""
+	currency = Currency.objects.filter(code__iexact=str(code or '').strip(), is_active=True).first()
+	if currency is None:
+		raise MoneyError(f'Unknown currency: {code}')
+	return currency
+
+
+def apply_money(record, amount, currency=None, rate=None, on=None) -> None:
+	"""MoneyMixin.set_money from GraphQL arguments: `currency` is an ISO code (the base
+	currency when empty) and `rate` the one the user confirmed, if any. Errors become
+	GraphQLErrors for the user."""
+	try:
+		record.set_money(amount, find_currency(currency) if currency else None, rate, on)
+	except MoneyError as error:
+		raise GraphQLError(str(error)) from error

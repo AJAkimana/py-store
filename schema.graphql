@@ -104,7 +104,21 @@ type AppQuery {
     pageNumber: Int
   ): PaginatorManagedUserType
   userSettings: UserSettingsType
+
+  """Currencies amounts can be typed in"""
   currencies: [CurrencyType]
+
+  """A rate to suggest in a form; the user may change it before saving."""
+  exchangeRate(
+    """ISO code of the currency typed in"""
+    source: String!
+
+    """ISO code; the user's base currency when empty"""
+    target: String
+
+    """The day of the rate; the latest when empty"""
+    on: Date
+  ): ExchangeRateType
   mfaStatus: MfaStatusType!
   loginEvents(
     start: DateTime
@@ -687,6 +701,19 @@ type ManagedUserType {
   mfaEnabled: Boolean!
 }
 
+type ExchangeRateType {
+  source: String!
+  target: String!
+
+  """Units of target per 1 source"""
+  rate: Float!
+
+  """
+  The day of the rate: may be the latest rate when the API has none for the day asked
+  """
+  date: Date!
+}
+
 """The user's two-factor status. Never carries secrets."""
 type MfaStatusType {
   enabled: Boolean!
@@ -880,9 +907,60 @@ type AppMutations {
     """Summaries: email only the administrator, as a test"""
     onlyMe: Boolean = false
   ): RunScheduledJob
-  createProperty(coverImage: String, description: String!, isActive: Boolean, name: String!, price: Float!): CreateProperty
-  addPropDetail(amount: Float!, isInflow: Boolean!, propertyId: UUID!, title: String!): AddPropDetail
-  updatePropDetail(amount: Float!, isInflow: Boolean!, propDetailId: UUID!, propertyId: UUID!, title: String!): UpdatePropDetail
+  createProperty(
+    coverImage: String
+
+    """
+    ISO code of the currency the amount is in; the base currency when empty
+    """
+    currency: String
+    description: String!
+    isActive: Boolean
+    name: String!
+
+    """The price as typed, in `currency`"""
+    price: Float!
+
+    """
+    Units of the base currency per 1 `currency`, as the user confirmed it. Looked up for today when empty; send it back on edits to keep the rate the record was saved with.
+    """
+    rate: Float
+  ): CreateProperty
+  addPropDetail(
+    """The amount as typed, in `currency`"""
+    amount: Float!
+
+    """
+    ISO code of the currency the amount is in; the base currency when empty
+    """
+    currency: String
+    isInflow: Boolean!
+    propertyId: UUID!
+
+    """
+    Units of the base currency per 1 `currency`, as the user confirmed it. Looked up for today when empty; send it back on edits to keep the rate the record was saved with.
+    """
+    rate: Float
+    title: String!
+  ): AddPropDetail
+  updatePropDetail(
+    """The amount as typed, in `currency`"""
+    amount: Float!
+
+    """
+    ISO code of the currency the amount is in; the base currency when empty
+    """
+    currency: String
+    isInflow: Boolean!
+    propDetailId: UUID!
+    propertyId: UUID!
+
+    """
+    Units of the base currency per 1 `currency`, as the user confirmed it. Looked up for today when empty; send it back on edits to keep the rate the record was saved with.
+    """
+    rate: Float
+    title: String!
+  ): UpdatePropDetail
 
   """
   Login a users with their credentials
@@ -1044,12 +1122,19 @@ type AppMutations {
   """Mutation to create a store. Inherits from 'CreateEditStore' class"""
   createStore(
     actionDate: Date!
+
+    """The amount as typed, in `currency`"""
     amount: Float!
 
     """
     Active budget this expense counts toward; requires an item planned in it
     """
     budgetId: String
+
+    """
+    ISO code of the currency the amount is in; the base currency when empty
+    """
+    currency: String
     description: String!
     householdId: String!
     isInflow: Boolean!
@@ -1059,18 +1144,30 @@ type AppMutations {
     itemId: String
     notes: String
     propertyId: String = null
+
+    """
+    Units of the base currency per 1 `currency`, as the user confirmed it. Looked up for the action date when empty; send it back on edits to keep the rate the record was saved with.
+    """
+    rate: Float
     recordType: String!
   ): CreateStore
 
   """Mutation to update a store. Inherits from 'CreateEditStore' class"""
   updateStore(
     actionDate: Date!
+
+    """The amount as typed, in `currency`"""
     amount: Float!
 
     """
     Active budget this expense counts toward; requires an item planned in it
     """
     budgetId: String
+
+    """
+    ISO code of the currency the amount is in; the base currency when empty
+    """
+    currency: String
     description: String!
     householdId: String!
     id: String!
@@ -1081,6 +1178,11 @@ type AppMutations {
     itemId: String
     notes: String
     propertyId: String = null
+
+    """
+    Units of the base currency per 1 `currency`, as the user confirmed it. Looked up for the action date when empty; send it back on edits to keep the rate the record was saved with.
+    """
+    rate: Float
     recordType: String!
   ): UpdateStore
   createManyStores(stores: [StoreInputType]): CreateManyStores

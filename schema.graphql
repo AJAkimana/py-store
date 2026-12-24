@@ -67,6 +67,7 @@ type AppQuery {
   sshActivitySummary(start: DateTime, end: DateTime): SshActivitySummaryType!
   properties(search: String, isActive: String, pageCount: Int, pageNumber: Int): PropPaginatorType
   propertiesDetail(isActive: String): PropertyDetailType
+  property(id: String!): PropertyType
   stores(
     searchKey: String
     searchDateFrom: String

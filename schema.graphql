@@ -1019,6 +1019,27 @@ type AppMutations {
     """
     rate: Float
   ): CreateProperty
+  updateProperty(
+    """Blank clears it"""
+    coverImage: String
+
+    """
+    ISO code of the currency the amount is in; the base currency when empty
+    """
+    currency: String
+    description: String!
+    id: String!
+    isActive: Boolean
+    name: String!
+
+    """The price as typed, in `currency`"""
+    price: Float!
+
+    """
+    Units of the base currency per 1 `currency`, as the user confirmed it. Looked up for today when empty; send it back to keep the rate the record was saved with.
+    """
+    rate: Float
+  ): UpdateProperty
   addPropDetail(
     """The amount as typed, in `currency`"""
     amount: Float!
@@ -1429,6 +1450,11 @@ type CreateProperty {
 }
 
 scalar MsgSerializer
+
+type UpdateProperty {
+  message: MsgSerializer
+  property: PropertyType
+}
 
 type AddPropDetail {
   message: MsgSerializer

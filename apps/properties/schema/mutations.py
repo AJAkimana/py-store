@@ -1,3 +1,6 @@
+# pylint: disable=redefined-builtin  # 'id' is a GraphQL argument name
+from decimal import Decimal
+
 import graphene
 from graphql import GraphQLError
 from graphql_jwt.decorators import login_required
@@ -36,6 +39,8 @@ class CreateProperty(graphene.Mutation):
 			raise GraphQLError('The property already created')
 
 		currency, rate = kwargs.pop('currency', None), kwargs.pop('rate', None)
+		if not kwargs.get('cover_image'):
+			kwargs.pop('cover_image', None)
 		serializer = PropertySerializer(data=kwargs)
 		if not serializer.is_valid():
 			raise GraphQLError(get_errors(serializer.errors))
@@ -45,6 +50,54 @@ class CreateProperty(graphene.Mutation):
 		message = "The property created"
 
 		return CreateProperty(message=message, property=new_property)
+
+
+def kept_rate_date(record, currency, rate):
+	"""The record's rate date when an edit sends back the same currency and rate, so
+	keeping the rate does not forget which day it was for."""
+	if rate is None or record.rate is None or not record.orig_currency_id:
+		return None
+	if currency != record.orig_currency.code or Decimal(str(rate)) != record.rate:
+		return None
+	return record.rate_date
+
+
+class UpdateProperty(graphene.Mutation):
+	message = MsgSerializer()
+	property = graphene.Field(PropertyType)
+
+	class Arguments:
+		id = graphene.String(required=True)
+		name = graphene.String(required=True)
+		price = graphene.Float(required=True, description='The price as typed, in `currency`')
+		currency = graphene.String(
+			description='ISO code of the currency the amount is in; the base currency when empty')
+		rate = graphene.Float(
+			description='Units of the base currency per 1 `currency`, as the user confirmed it. '
+			'Looked up for today when empty; send it back to keep the rate the record was '
+			'saved with.')
+		description = graphene.String(required=True)
+		cover_image = graphene.String(description='Blank clears it')
+		is_active = graphene.Boolean()
+
+	@login_required
+	def mutate(self, info, id, **kwargs):
+		user = info.context.user
+		the_property = get_model_object(Property, 'id', id, manager_query=user.properties)
+		if user.properties.filter(name=kwargs['name']).exclude(id=the_property.id).exists():
+			raise GraphQLError('Another asset already has this name')
+
+		currency, rate = kwargs.pop('currency', None), kwargs.pop('rate', None)
+		serializer = PropertySerializer(the_property, data=kwargs, partial=True)
+		if not serializer.is_valid():
+			raise GraphQLError(get_errors(serializer.errors))
+		on = kept_rate_date(the_property, currency, rate)
+		for field, value in serializer.validated_data.items():
+			setattr(the_property, field, value)
+		apply_money(the_property, the_property.price, currency, rate, on)
+		the_property.save()
+
+		return UpdateProperty(message='The asset was updated', property=the_property)
 
 
 class AddPropDetail(graphene.Mutation):
@@ -124,5 +177,6 @@ class UpdatePropDetail(graphene.Mutation):
 
 class PropertyMutations(graphene.ObjectType):
 	create_property = CreateProperty.Field()
+	update_property = UpdateProperty.Field()
 	add_prop_detail = AddPropDetail.Field()
 	update_prop_detail = UpdatePropDetail.Field()

@@ -5,9 +5,12 @@ from apps.properties.models import Property, PropDetail
 
 
 class PropertySerializer(serializers.ModelSerializer):
+	# Blank clears the cover image; the UI then shows the asset's initial
+	cover_image = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
 	class Meta:
 		model = Property
-		fields = ('id', 'name', 'price', 'description', 'is_active')
+		fields = ('id', 'name', 'price', 'description', 'cover_image', 'is_active')
 
 
 class PropDetailSerializer(serializers.ModelSerializer):

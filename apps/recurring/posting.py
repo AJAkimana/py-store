@@ -9,8 +9,9 @@ each due date up to today, so a few days the server was down are caught up:
   to be retried on the next run.
 
 A transaction already recorded by hand for the same description and day is linked instead of
-duplicated. Posted transactions get the rule's budget item but no budget: budgets can overlap,
-so a transaction's budget is never guessed.
+duplicated. An expense is linked to a budget automatically when an active budget of its owner
+covers the day and plans an item named like the rule (or the rule's own item); its notes then
+start with AUTO_LINK_PREFIX. With overlapping matches, the budget that started last wins.
 """
 from dataclasses import dataclass, field
 from datetime import date
@@ -18,10 +19,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from apps.budgets.alerts import check_budget_alerts
+from apps.budgets.models import BudgetAllocation, BudgetStatus
+from apps.budgets.owner import BudgetOwner
 from apps.recurring import loans
 from apps.recurring.models import (
 	OccurrenceStatus, RecurringOccurrence, RecurringStatus, RecurringTransaction)
@@ -29,6 +32,9 @@ from apps.recurring.schedule import next_due, occurrences
 from apps.stores.models import Store
 from d2dstore.logger import logger
 from d2dstore.models import MoneyError
+
+
+AUTO_LINK_PREFIX = '[Auto-linked]'
 
 
 class PostingError(Exception):
@@ -116,19 +122,40 @@ def _matching_store(rule: RecurringTransaction, on: date) -> Optional[Store]:
 	return store
 
 
+def auto_budget_link(rule: RecurringTransaction, on: date) -> Optional[BudgetAllocation]:
+	"""The planned item of an active budget this expense counts toward on `on`: the rule's own
+	item when it has one, else an item with the rule's name. None for income or no match."""
+	if rule.is_inflow:
+		return None
+	item_filter = Q(item_id=rule.item_id) if rule.item_id else Q(item__name__iexact=rule.description.strip())
+	owner = BudgetOwner(user=rule.user)
+	return BudgetAllocation.objects.filter(
+		owner.filter('budget__'), item_filter,
+		budget__status=BudgetStatus.ACTIVE, budget__start_date__lte=on, budget__end_date__gte=on,
+	).select_related('budget', 'item').order_by('-budget__start_date', '-budget__created_at').first()
+
+
+def _auto_link_note(allocation: BudgetAllocation, notes: str) -> str:
+	note = f"{AUTO_LINK_PREFIX} {allocation.budget.name} / {allocation.item.name}"
+	return f'{note}\n{notes}' if notes else note
+
+
 def _new_store(rule: RecurringTransaction, on: date, amount: Decimal, rate: Optional[Decimal]) -> Store:
+	link = auto_budget_link(rule, on)
 	store = Store(
 		user_id=rule.user_id,
 		household_id=rule.household_id,
 		description=rule.description,
-		notes=rule.notes,
+		notes=_auto_link_note(link, rule.notes) if link else rule.notes,
 		record_type=rule.record_type,
 		is_inflow=rule.is_inflow,
 		property_id=rule.property_id,
-		# Income can't be linked to a budget item
-		item_id=None if rule.is_inflow else rule.item_id,
 		action_date=on,
 	)
+	if link:
+		store.budget_id, store.item_id = link.budget_id, link.item_id
+	elif not rule.is_inflow:  # Income can't be linked to a budget item
+		store.item_id = rule.item_id
 	try:
 		store.set_money(amount, rule.currency, rate, on)
 	except MoneyError as error:

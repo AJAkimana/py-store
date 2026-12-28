@@ -4,6 +4,7 @@ from unittest import mock
 
 from django.test import TestCase
 
+from apps.budgets.models import Budget, BudgetAllocation, BudgetItem, BudgetStatus
 from apps.manage_system.jobs import run_job
 from apps.recurring.models import (
 	LoanMethod, LoanTerms, OccurrenceStatus, RecurringOccurrence, RecurringStatus,
@@ -195,6 +196,51 @@ class LoanPostingTests(PostingTestCase):
 		self.post(date(2027, 3, 1))
 		rule.refresh_from_db()
 		self.assertEqual(rule.status, RecurringStatus.ENDED)
+
+
+class BudgetAutoLinkTests(PostingTestCase):
+	def budget(self, name='December', start=date(2026, 12, 1), end=date(2026, 12, 31),
+			status=BudgetStatus.ACTIVE, item_name='netflix'):
+		budget = Budget.objects.create(name=name, user=self.user, created_by=self.user,
+			start_date=start, end_date=end, status=status)
+		item = BudgetItem.objects.create(name=item_name, user=self.user, budget=budget)
+		BudgetAllocation.objects.create(budget=budget, item=item, amount=Decimal(25000))
+		return budget, item
+
+	def post_december(self, **fields):
+		self.rule(start_date=date(2026, 12, 10), **fields)
+		self.post(date(2026, 12, 10))
+		return Store.objects.get()
+
+	def test_an_item_named_like_the_rule_links_the_budget_with_a_note(self):
+		budget, item = self.budget()
+		store = self.post_december(notes='Family plan')
+		self.assertEqual((store.budget, store.item), (budget, item))
+		self.assertEqual(store.notes, '[Auto-linked] December / netflix\nFamily plan')
+
+	def test_no_link_outside_active_budgets(self):
+		self.budget(status=BudgetStatus.DRAFT)
+		self.budget(name='November', start=date(2026, 11, 1), end=date(2026, 11, 30))
+		store = self.post_december()
+		self.assertEqual((store.budget, store.item, store.notes), (None, None, ''))
+
+	def test_no_link_for_another_name_or_income(self):
+		self.budget(item_name='Spotify')
+		self.assertIsNone(self.post_december().budget)
+		Store.objects.all().delete()
+		self.budget(name='Other', item_name='Salary')
+		store = self.post_december(description='Salary', is_inflow=True)
+		self.assertIsNone(store.budget)
+
+	def test_overlapping_budgets_use_the_one_that_started_last(self):
+		self.budget(name='Year', start=date(2026, 1, 1))
+		december, _ = self.budget()
+		self.assertEqual(self.post_december().budget, december)
+
+	def test_the_rules_own_item_is_used_whatever_its_name(self):
+		budget, item = self.budget(item_name='Streaming')
+		store = self.post_december(item=item)
+		self.assertEqual((store.budget, store.item), (budget, item))
 
 
 class JobTests(PostingTestCase):

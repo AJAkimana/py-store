@@ -68,6 +68,7 @@ INSTALLED_APPS = [
 	'apps.manage_system',
 	'apps.budgeting',
 	'apps.budgets',
+	'apps.recurring',
 	'apps.behavior_ip',
 	'dbbackup',  # django-dbbackup
 	'graphene_django',

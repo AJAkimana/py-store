@@ -122,15 +122,18 @@ class Currency(BaseModel):
 
 class ExchangeRate(BaseModel):
 	"""
-	A rate fetched from the currency API, kept so each (base, target, date) is fetched once.
-	`rate` is how many `target` one `base` buys on `date`, the date the API reported.
-	Codes are plain ISO 4217 strings, not Currency rows: the API covers more currencies than
-	are seeded. Read through apps.users.exchange_rates.get_rate.
+	A rate fetched from an exchange rate API, kept so each (base, target, date) is fetched once.
+	`rate` is how many `target` one `base` buys on `date`, the day it was asked for.
+	`observed` is the day the provider published it: on a weekend or holiday it is the last
+	working day before. Codes are plain ISO 4217 strings, not Currency rows: the APIs cover
+	more currencies than are seeded. Read through apps.users.exchange_rates.get_rate.
 	"""
 	base = models.CharField(max_length=3)
 	target = models.CharField(max_length=3)
 	date = models.DateField()
 	rate = models.DecimalField(max_digits=RATE_MAX_DIGITS, decimal_places=RATE_DECIMAL_PLACES)
+	observed = models.DateField(null=True, blank=True)
+	provider = models.CharField(max_length=20, blank=True, default='')
 
 	class Meta:
 		db_table = 'exchange_rates'

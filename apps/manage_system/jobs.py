@@ -61,6 +61,16 @@ def _purge_login_events(out: StringIO, _options: dict):
 	out.write(f'Deleted {ssh_events.purge_old_events()} SSH login records older than {days} days\n')
 
 
+def _recurring_transactions(out: StringIO, _options: dict):
+	from apps.recurring.posting import post_due_rules  # pylint: disable=import-outside-toplevel
+
+	summary = post_due_rules()
+	out.write(f'Posted {summary.posted}, waiting for confirmation {summary.pending}, '
+		f'failed {summary.failed}, ended {summary.ended}\n')
+	for error in summary.errors:
+		out.write(f'Failed: {error}\n')
+
+
 JOBS = {job.key: job for job in (
 	Job('weekly_summary', 'Weekly summary',
 		'Emails each user who has it turned on a summary of their week.',
@@ -77,6 +87,10 @@ JOBS = {job.key: job for job in (
 	Job('purge_login_events', 'Clean up sign-in history',
 		'Deletes app sign-in and SSH login history older than the retention period (LOGIN_EVENT_RETENTION_DAYS).',
 		'Daily at 03:00', _purge_login_events),
+	Job('recurring_transactions', 'Recurring transactions',
+		'Records the transactions of subscriptions, loans and other recurring charges that are due, '
+		'or queues them for confirmation. Missed days are caught up; failed ones retry on the next run.',
+		'Daily at 01:00', _recurring_transactions),
 )}
 
 

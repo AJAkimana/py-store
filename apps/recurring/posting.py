@@ -1,0 +1,263 @@
+"""
+Turning due dates of recurring rules into transactions.
+
+post_due_rules() runs daily (the `recurring_transactions` job). For every active rule it walks
+each due date up to today, so a few days the server was down are caught up:
+- a rule that requires confirmation gets a pending occurrence and moves on,
+- any other rule gets a posted transaction (Store) for the date,
+- a date that can't be posted (no exchange rate) is marked failed and the rule stops there,
+  to be retried on the next run.
+
+A transaction already recorded by hand for the same description and day is linked instead of
+duplicated. Posted transactions get the rule's budget item but no budget: budgets can overlap,
+so a transaction's budget is never guessed.
+"""
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Optional
+
+from django.db import transaction
+from django.db.models import Sum
+from django.utils import timezone
+
+from apps.budgets.alerts import check_budget_alerts
+from apps.recurring import loans
+from apps.recurring.models import (
+	OccurrenceStatus, RecurringOccurrence, RecurringStatus, RecurringTransaction)
+from apps.recurring.schedule import next_due, occurrences
+from apps.stores.models import Store
+from d2dstore.logger import logger
+from d2dstore.models import MoneyError
+
+
+class PostingError(Exception):
+	"""A due date that can't become a transaction; the message is meant for the user."""
+
+
+@dataclass(frozen=True)
+class Planned:
+	"""What a due date should post, in the rule's currency."""
+	amount: Decimal
+	principal: Optional[Decimal] = None
+	interest: Optional[Decimal] = None
+
+
+@dataclass
+class PostingSummary:
+	posted: int = 0
+	pending: int = 0
+	failed: int = 0
+	ended: int = 0
+	errors: list[str] = field(default_factory=list)
+
+	def add(self, other: 'PostingSummary') -> None:
+		self.posted += other.posted
+		self.pending += other.pending
+		self.failed += other.failed
+		self.ended += other.ended
+		self.errors += other.errors
+
+
+def _rounded(value: Decimal, places: int) -> Decimal:
+	return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+
+
+def loan_balance(rule: RecurringTransaction, before: Optional[date] = None) -> Decimal:
+	"""What is still owed: the principal less the principal of posted payments (before a day)."""
+	posted = rule.occurrences.filter(status=OccurrenceStatus.POSTED)
+	if before is not None:
+		posted = posted.filter(due_date__lt=before)
+	paid = posted.aggregate(total=Sum('principal'))['total'] or Decimal(0)
+	return rule.loan.principal - paid
+
+
+def _planned_loan_payment(rule: RecurringTransaction, due: date, amount: Optional[Decimal]) -> Planned:
+	"""The payment due on `due`, recalculated from what is still owed so earlier extra or
+	changed payments reshape the rest. With `amount` (an override), only the split is worked
+	out: interest on the balance first, the rest repays principal."""
+	terms = rule.loan
+	schedule = rule.schedule()
+	dates = list(occurrences(schedule, until=due))
+	if not dates or dates[-1] != due:
+		raise PostingError(f'{due} is not a payment date of this loan.')
+	balance = loan_balance(rule, before=due)
+	if balance <= 0:
+		raise PostingError('This loan is already repaid.')
+
+	places = rule.money_places()
+	remaining = terms.installments - len(dates) + 1
+	payment = loans.loan_schedule(
+		balance, terms.annual_rate, remaining, terms.method,
+		months_per_period=schedule.months_per_period, places=places, first_number=len(dates),
+	)[0]
+	if amount is None:
+		return Planned(payment.payment, payment.principal, payment.interest)
+	interest = min(payment.interest, amount)
+	return Planned(amount, min(amount - interest, balance), interest)
+
+
+def planned_payment(rule: RecurringTransaction, due: date, amount: Optional[Decimal] = None) -> Planned:
+	"""What `due` should post: `amount` when given, else the rule's amount, or for a loan its
+	scheduled payment. Raises PostingError when a loan has no payment that day."""
+	if rule.loan_terms():
+		return _planned_loan_payment(rule, due, amount)
+	return Planned(_rounded(Decimal(amount if amount is not None else rule.amount), rule.money_places()))
+
+
+def _matching_store(rule: RecurringTransaction, on: date) -> Optional[Store]:
+	"""A transaction recorded by hand that this due date is, if any. Raises PostingError when it
+	already belongs to another due date."""
+	store = Store.objects.filter(user_id=rule.user_id, description=rule.description, action_date=on).first()
+	if store is None:
+		return None
+	if RecurringOccurrence.objects.filter(store=store).exists():
+		raise PostingError(f'"{rule.description}" on {on} is already linked to another recurring transaction.')
+	return store
+
+
+def _new_store(rule: RecurringTransaction, on: date, amount: Decimal, rate: Optional[Decimal]) -> Store:
+	store = Store(
+		user_id=rule.user_id,
+		household_id=rule.household_id,
+		description=rule.description,
+		notes=rule.notes,
+		record_type=rule.record_type,
+		is_inflow=rule.is_inflow,
+		property_id=rule.property_id,
+		# Income can't be linked to a budget item
+		item_id=None if rule.is_inflow else rule.item_id,
+		action_date=on,
+	)
+	try:
+		store.set_money(amount, rule.currency, rate, on)
+	except MoneyError as error:
+		raise PostingError(str(error)) from error
+	store.save()
+	return store
+
+
+def post_occurrence(
+		occurrence: RecurringOccurrence,
+		amount: Optional[Decimal] = None,
+		on: Optional[date] = None,
+		rate: Optional[Decimal] = None,
+) -> RecurringOccurrence:
+	"""
+	Record a due date as a transaction: on `on` (the due date by default), for `amount` (the
+	occurrence's override or the planned amount by default), converted at `rate` (that day's
+	rate by default). Raises PostingError, leaving nothing saved, when it can't be.
+	"""
+	rule = occurrence.rule
+	if occurrence.status == OccurrenceStatus.POSTED:
+		raise PostingError(f'{occurrence.due_date} is already posted.')
+	on = on or occurrence.due_date
+	planned = planned_payment(rule, occurrence.due_date, amount if amount is not None else occurrence.amount)
+
+	with transaction.atomic():
+		store = _matching_store(rule, on) or _new_store(rule, on, planned.amount, rate)
+		occurrence.store = store
+		occurrence.amount = planned.amount
+		occurrence.principal = planned.principal
+		occurrence.interest = planned.interest
+		occurrence.status = OccurrenceStatus.POSTED
+		occurrence.error = ''
+		occurrence.updated_at = timezone.now()
+		occurrence.save()
+	check_budget_alerts(store.budget_id)
+	return occurrence
+
+
+def skip_occurrence(occurrence: RecurringOccurrence) -> RecurringOccurrence:
+	"""Mark a due date as not happening; nothing is recorded for it."""
+	if occurrence.status == OccurrenceStatus.POSTED:
+		raise PostingError(f'{occurrence.due_date} is already posted; delete its transaction instead.')
+	occurrence.status = OccurrenceStatus.SKIPPED
+	occurrence.error = ''
+	occurrence.updated_at = timezone.now()
+	occurrence.save()
+	return occurrence
+
+
+def _is_repaid(rule: RecurringTransaction) -> bool:
+	return rule.loan_terms() is not None and loan_balance(rule) <= 0
+
+
+def _advance(rule: RecurringTransaction, after: Optional[date]) -> bool:
+	"""Move the rule to its first due date after `after` (its very first without it); True
+	when it has none left and ended."""
+	rule.next_due = None if _is_repaid(rule) else next_due(rule.schedule(), after=after)
+	if rule.next_due is None:
+		rule.status = RecurringStatus.ENDED
+		return True
+	return False
+
+
+def _handle_due(rule: RecurringTransaction, due: date, summary: PostingSummary) -> bool:
+	"""Deal with one due date; False when the rule must stop here and retry later."""
+	occurrence, _ = RecurringOccurrence.objects.get_or_create(rule=rule, due_date=due)
+	if occurrence.status in (OccurrenceStatus.POSTED, OccurrenceStatus.SKIPPED):
+		return True
+	if rule.requires_confirmation:
+		if occurrence.status != OccurrenceStatus.PENDING:
+			occurrence.status = OccurrenceStatus.PENDING
+			occurrence.save(update_fields=['status', 'updated_at'])
+		summary.pending += 1
+		return True
+	try:
+		post_occurrence(occurrence)
+	except PostingError as error:
+		occurrence.status = OccurrenceStatus.FAILED
+		occurrence.error = str(error)
+		occurrence.save(update_fields=['status', 'error', 'updated_at'])
+		rule.last_error = f'{due}: {error}'
+		summary.failed += 1
+		summary.errors.append(f'{rule.description} ({rule.id}) {due}: {error}')
+		return False
+	summary.posted += 1
+	return True
+
+
+def post_due_rule(rule_id, today: Optional[date] = None) -> PostingSummary:
+	"""Post or queue every due date of one rule up to `today`."""
+	today = today or timezone.localdate()
+	summary = PostingSummary()
+	with transaction.atomic():
+		rule = RecurringTransaction.objects.select_for_update().get(id=rule_id)
+		if rule.status != RecurringStatus.ACTIVE:
+			return summary
+		rule.last_error = ''
+		if rule.next_due is None and _advance(rule, after=None):
+			summary.ended += 1
+		while rule.status == RecurringStatus.ACTIVE and rule.next_due and rule.next_due <= today:
+			if _is_repaid(rule):
+				# Repaid early by a confirmed or edited payment
+				rule.next_due, rule.status = None, RecurringStatus.ENDED
+				summary.ended += 1
+				break
+			if not _handle_due(rule, rule.next_due, summary):
+				break
+			if _advance(rule, after=rule.next_due):
+				summary.ended += 1
+		rule.updated_at = timezone.now()
+		rule.save(update_fields=['next_due', 'status', 'last_error', 'updated_at'])
+	return summary
+
+
+def due_rules(today: date):
+	return RecurringTransaction.objects.filter(status=RecurringStatus.ACTIVE).exclude(next_due__gt=today)
+
+
+def post_due_rules(today: Optional[date] = None) -> PostingSummary:
+	"""Post or queue every due date of every active rule up to `today`. One rule failing never
+	stops the others."""
+	today = today or timezone.localdate()
+	summary = PostingSummary()
+	for rule_id in due_rules(today).values_list('id', flat=True):
+		try:
+			summary.add(post_due_rule(rule_id, today))
+		except Exception as error:  # pylint: disable=broad-exception-caught  # reported in the summary
+			logger.exception('Recurring transaction %s could not be posted', rule_id)
+			summary.failed += 1
+			summary.errors.append(f'{rule_id}: {error}')
+	return summary

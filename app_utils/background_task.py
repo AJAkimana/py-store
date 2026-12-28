@@ -41,3 +41,9 @@ def purge_login_events():
 	from apps.manage_system.jobs import run_job
 
 	run_job('purge_login_events')
+
+
+def post_recurring_transactions():
+	from apps.manage_system.jobs import run_job
+
+	run_job('recurring_transactions')

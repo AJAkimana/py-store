@@ -283,6 +283,7 @@ CRONJOBS = [
 	('0 21 * * *', 'app_utils.background_task.send_monthly_summary'),
 	('30 21 31 12 *', 'app_utils.background_task.send_yearly_summary'),
 	('0 3 * * *', 'app_utils.background_task.purge_login_events'),
+	('0 1 * * *', 'app_utils.background_task.post_recurring_transactions'),
 ]
 
 # Security headers and cookies default to secure when DEBUG is off; an explicit env value still wins.

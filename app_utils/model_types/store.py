@@ -19,6 +19,12 @@ class StoreType(MoneyFields, DjangoObjectType):
 
 	item = graphene.Field(BudgetItemType, description='The budget item this expense is for')
 	budget = graphene.Field(BudgetType, description='The budget this expense counts toward')
+	recurring_id = graphene.ID(description='The recurring transaction that posted it, if any')
+
+	def resolve_recurring_id(self, info):
+		# A missing reverse one-to-one raises an AttributeError subclass, so the default applies
+		occurrence = getattr(self, 'occurrence', None)
+		return occurrence.rule_id if occurrence else None
 
 
 class RecurringStoreType(DjangoObjectType):

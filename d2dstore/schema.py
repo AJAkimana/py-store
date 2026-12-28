@@ -13,6 +13,8 @@ from apps.manage_system.schema.mutations import ManageSystemMutations
 from apps.stores.schema.queries import StoreQuery
 from apps.properties.schema.queries import PropertyQuery
 from apps.properties.schema.mutations import PropertyMutations
+from apps.recurring.schema.mutations import RecurringMutations
+from apps.recurring.schema.queries import RecurringQuery
 from apps.stores.schema.mutations import StoreMutations
 from apps.users.schema.mutations import UserMutations
 from apps.users.schema.queries import UserQuery
@@ -26,6 +28,7 @@ class AppQuery(
 	ManageSystemQuery,
 	HouseholdQuery,
 	BudgetQuery,
+	RecurringQuery,
 	BehaviorQuery,
 	graphene.ObjectType
 ):
@@ -41,6 +44,7 @@ class AppMutations(
 	ManageSystemMutations,
 	HouseholdMutations,
 	BudgetMutations,
+	RecurringMutations,
 	BehaviorMutations,
 	graphene.ObjectType
 ):

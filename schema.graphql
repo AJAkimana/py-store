@@ -6,6 +6,39 @@ schema {
 type AppQuery {
   behaviorsList(searchKey: String): BehaviorPaginatorType
 
+  """The viewer's recurring transactions, next due first"""
+  recurringTransactions(
+    """active | paused | ended"""
+    status: String
+
+    """subscription | loan | other"""
+    kind: String
+  ): [RecurringTransactionType!]!
+  recurringTransaction(id: ID!): RecurringTransactionType
+
+  """
+  Due dates of the viewer's rules, oldest first. By default the ones that need the viewer: waiting for confirmation or failed.
+  """
+  recurringOccurrences(statuses: [String!], ruleId: ID): [RecurringOccurrenceType!]!
+
+  """The due dates and payments a rule would have, before saving it"""
+  recurringSchedulePreview(
+    startDate: Date!
+    endDate: Date
+    frequency: String = "monthly"
+    interval: Int = 1
+    anchorDay: Int
+    anchorMonth: Int
+    amount: Float
+
+    """ISO code, for its decimals; the base currency when empty"""
+    currency: String
+    loan: LoanInput
+
+    """Due dates to show; a loan shows all of them"""
+    count: Int = 12
+  ): [ScheduledPaymentType!]!
+
   """
   The catalogue offered when planning a budget: recurring items and enabled system items. Budget-only items are listed on their budget.
   """
@@ -420,6 +453,9 @@ type StoreType {
 
   """The budget this expense counts toward"""
   budget: BudgetType
+
+  """The recurring transaction that posted it, if any"""
+  recurringId: ID
 }
 
 """An enumeration."""
@@ -522,6 +558,129 @@ type RecurringStoreType {
   deletedAt: DateTime
   name: String!
   user: UserType!
+}
+
+type RecurringTransactionType {
+  id: ID!
+  description: String!
+  notes: String!
+
+  """subscription | loan | other"""
+  kind: String!
+  isInflow: Boolean!
+  recordType: String!
+  item: BudgetItemType
+  property: PropertyType
+  household: HouseholdType
+
+  """In `currency`; a loan's first payment"""
+  amount: Float!
+  currency: CurrencyType!
+
+  """What the next due date will post, in `currency`"""
+  nextAmount: Float
+
+  """
+  What it costs a month on average, in the viewer's base currency at the latest rate. Empty when no exchange rate is available.
+  """
+  monthlyBaseAmount: Float
+
+  """monthly | yearly"""
+  frequency: String!
+
+  """Every `interval` months or years"""
+  interval: Int!
+  anchorDay: Int!
+  anchorMonth: Int
+  startDate: Date!
+  endDate: Date
+  nextDue: Date
+
+  """active | paused | ended"""
+  status: String!
+  requiresConfirmation: Boolean!
+  lastError: String!
+  loan: LoanTermsType
+  postedCount: Int!
+
+  """Due dates waiting for confirmation or a retry"""
+  pendingCount: Int!
+
+  """Due dates handled so far, latest first"""
+  occurrences(statuses: [String!]): [RecurringOccurrenceType!]!
+
+  """The next due dates and what they will post"""
+  upcoming(count: Int = 6): [ScheduledPaymentType!]!
+  createdAt: DateTime
+}
+
+type LoanTermsType {
+  principal: Float!
+
+  """Yearly interest, in percent"""
+  annualRate: Float!
+  installments: Int!
+
+  """fixed | annuity | equal_principal | interest_only"""
+  method: String!
+
+  """Still owed, after the posted payments"""
+  balance: Float!
+  paidInstallments: Int!
+
+  """The planned payments from the first, as the loan was set up"""
+  schedule: [ScheduledPaymentType!]!
+}
+
+"""
+A planned due date. Loans split each payment into principal and interest.
+"""
+type ScheduledPaymentType {
+  number: Int!
+  dueDate: Date!
+
+  """In the rule's currency"""
+  payment: Float!
+  principal: Float
+  interest: Float
+
+  """Still owed after this payment"""
+  balance: Float
+}
+
+type RecurringOccurrenceType {
+  id: ID!
+  dueDate: Date!
+
+  """pending | posted | skipped | failed"""
+  status: String!
+
+  """What was posted, or the edited amount, in the rule's currency"""
+  amount: Float
+
+  """What it will post when confirmed as it is"""
+  plannedAmount: Float
+  principal: Float
+  interest: Float
+
+  """Why it failed"""
+  error: String
+
+  """The transaction it became"""
+  store: StoreType
+  rule: RecurringTransactionType!
+}
+
+input LoanInput {
+  """The amount borrowed, in the rule's currency"""
+  principal: Float!
+
+  """Yearly interest, in percent"""
+  annualRate: Float = 0
+  installments: Int!
+
+  """fixed | annuity | equal_principal | interest_only"""
+  method: String = "fixed"
 }
 
 type BudgetPaginatorType {
@@ -931,6 +1090,45 @@ type AppMutations {
   evaluateBehavior(actionDate: Date!, description: String, householdId: String, name: String!, rate: String): EvaluateBehavior
 
   """
+  Create a recurring transaction. It acts from today on: past due dates are not posted.
+  """
+  createRecurringTransaction(input: RecurringTransactionInput!): CreateRecurringTransaction
+
+  """
+  Change a recurring transaction. Applies to the due dates still to come; posted
+  transactions stay as they are.
+  """
+  updateRecurringTransaction(id: ID!, input: RecurringTransactionInput!): UpdateRecurringTransaction
+  pauseRecurringTransaction(id: ID!): PauseRecurringTransaction
+
+  """
+  Start a paused recurring transaction again from today; due dates missed while paused
+  are not posted.
+  """
+  resumeRecurringTransaction(id: ID!): ResumeRecurringTransaction
+  deleteRecurringTransaction(
+    """Also delete the transactions it posted"""
+    deleteTransactions: Boolean = false
+    id: ID!
+  ): DeleteRecurringTransaction
+
+  """
+  Post a due date waiting for confirmation, or retry a failed one, optionally changing
+  the amount (in the rule's currency), the day or the exchange rate.
+  """
+  confirmRecurringOccurrence(
+    actionDate: Date
+    amount: Float
+    id: ID!
+
+    """Units of the base currency per 1 of the rule's currency"""
+    rate: Float
+  ): ConfirmRecurringOccurrence
+
+  """Mark a due date as not happening; nothing is recorded for it."""
+  skipRecurringOccurrence(id: ID!): SkipRecurringOccurrence
+
+  """
   Create an item for the owner, or a system item (admins, `isSystem: true`).
   Re-creating an archived item with the same name brings it back.
   """
@@ -1308,6 +1506,95 @@ type AppMutations {
 type EvaluateBehavior {
   message: String
   behavior: BehaviorType
+}
+
+"""
+Create a recurring transaction. It acts from today on: past due dates are not posted.
+"""
+type CreateRecurringTransaction {
+  message: String
+  rule: RecurringTransactionType
+}
+
+input RecurringTransactionInput {
+  description: String!
+  householdId: String!
+
+  """In `currency`; ignored for a loan (its schedule decides)"""
+  amount: Float
+
+  """ISO code; the base currency when empty"""
+  currency: String
+  startDate: Date!
+  endDate: Date
+
+  """monthly | yearly"""
+  frequency: String = "monthly"
+
+  """Every `interval` months or years"""
+  interval: Int = 1
+
+  """Day of the month it is due; the start date's by default"""
+  anchorDay: Int
+
+  """Yearly: month it is due; the start date's by default"""
+  anchorMonth: Int
+  notes: String
+
+  """subscription | loan | other"""
+  kind: String
+  isInflow: Boolean = false
+  recordType: String = "use"
+
+  """Budget item; budgets are also matched by name when posting"""
+  itemId: String
+  propertyId: String
+  requiresConfirmation: Boolean = false
+
+  """Makes it a loan"""
+  loan: LoanInput = null
+}
+
+"""
+Change a recurring transaction. Applies to the due dates still to come; posted
+transactions stay as they are.
+"""
+type UpdateRecurringTransaction {
+  message: String
+  rule: RecurringTransactionType
+}
+
+type PauseRecurringTransaction {
+  rule: RecurringTransactionType
+}
+
+"""
+Start a paused recurring transaction again from today; due dates missed while paused
+are not posted.
+"""
+type ResumeRecurringTransaction {
+  rule: RecurringTransactionType
+}
+
+type DeleteRecurringTransaction {
+  message: String
+
+  """Posted transactions deleted with it"""
+  deletedTransactions: Int
+}
+
+"""
+Post a due date waiting for confirmation, or retry a failed one, optionally changing
+the amount (in the rule's currency), the day or the exchange rate.
+"""
+type ConfirmRecurringOccurrence {
+  message: String
+  occurrence: RecurringOccurrenceType
+}
+
+"""Mark a due date as not happening; nothing is recorded for it."""
+type SkipRecurringOccurrence {
+  occurrence: RecurringOccurrenceType
 }
 
 """

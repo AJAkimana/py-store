@@ -14,7 +14,8 @@ covers the day and plans an item named like the rule (or the rule's own item); i
 start with AUTO_LINK_PREFIX. With overlapping matches, the budget that started last wins.
 """
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
+from itertools import islice
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
@@ -28,7 +29,7 @@ from apps.budgets.owner import BudgetOwner
 from apps.recurring import loans
 from apps.recurring.models import (
 	OccurrenceStatus, RecurringOccurrence, RecurringStatus, RecurringTransaction)
-from apps.recurring.schedule import next_due, occurrences
+from apps.recurring.schedule import Schedule, next_due, occurrences
 from apps.stores.models import Store
 from d2dstore.logger import logger
 from d2dstore.models import MoneyError
@@ -47,6 +48,17 @@ class Planned:
 	amount: Decimal
 	principal: Optional[Decimal] = None
 	interest: Optional[Decimal] = None
+
+
+@dataclass(frozen=True)
+class ScheduledPayment:
+	"""A due date still to come and what it will post, in the rule's currency."""
+	number: int  # 1 for the rule's first due date
+	due_date: date
+	payment: Decimal
+	principal: Optional[Decimal] = None
+	interest: Optional[Decimal] = None
+	balance: Optional[Decimal] = None  # loans: still owed after this payment
 
 
 @dataclass
@@ -109,6 +121,47 @@ def planned_payment(rule: RecurringTransaction, due: date, amount: Optional[Deci
 	if rule.loan_terms():
 		return _planned_loan_payment(rule, due, amount)
 	return Planned(_rounded(Decimal(amount if amount is not None else rule.amount), rule.money_places()))
+
+
+def _from_installment(due: date, installment: loans.Installment) -> ScheduledPayment:
+	return ScheduledPayment(installment.number, due, installment.payment, installment.principal,
+		installment.interest, installment.balance)
+
+
+def scheduled_payments(
+		schedule: Schedule,
+		count: int,
+		amount: Optional[Decimal] = None,
+		plan: Optional[list[loans.Installment]] = None,
+) -> list[ScheduledPayment]:
+	"""The first `count` due dates of `schedule` with what each pays: the loan `plan`'s payments,
+	or `amount` every time."""
+	dates = islice(occurrences(schedule), max(count, 0))
+	if plan is not None:
+		return [_from_installment(due, installment) for due, installment in zip(dates, plan)]
+	return [ScheduledPayment(number, due, amount) for number, due in enumerate(dates, 1)]
+
+
+def upcoming_payments(rule: RecurringTransaction, count: int) -> list[ScheduledPayment]:
+	"""The next `count` due dates from next_due and what they will post. A loan's are projected
+	from what is still owed, assuming each is paid as planned."""
+	if rule.next_due is None or count <= 0:
+		return []
+	schedule = rule.schedule()
+	number = len(list(occurrences(schedule, until=rule.next_due)))
+	dates = list(islice(occurrences(schedule, after=rule.next_due - timedelta(days=1)), count))
+	terms = rule.loan_terms()
+	if terms is None:
+		amount = planned_payment(rule, rule.next_due).amount
+		return [ScheduledPayment(number + offset, due, amount) for offset, due in enumerate(dates)]
+
+	balance = loan_balance(rule, before=rule.next_due)
+	if balance <= 0:
+		return []
+	plan = loans.loan_schedule(
+		balance, terms.annual_rate, terms.installments - number + 1, terms.method,
+		months_per_period=schedule.months_per_period, places=rule.money_places(), first_number=number)
+	return [_from_installment(due, installment) for due, installment in zip(dates, plan)]
 
 
 def _matching_store(rule: RecurringTransaction, on: date) -> Optional[Store]:

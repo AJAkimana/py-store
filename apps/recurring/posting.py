@@ -52,7 +52,7 @@ class Planned:
 
 @dataclass(frozen=True)
 class ScheduledPayment:
-	"""A due date still to come and what it will post, in the rule's currency."""
+	"""A due date and what it posts (or posted), in the rule's currency."""
 	number: int  # 1 for the rule's first due date
 	due_date: date
 	payment: Decimal
@@ -60,6 +60,7 @@ class ScheduledPayment:
 	interest: Optional[Decimal] = None
 	balance: Optional[Decimal] = None  # loans: still owed after this payment
 	charge: Optional[Decimal] = None  # loans: extra charge on the balance
+	status: Optional[str] = None  # an occurrence's status, MISSED, or None when still to come
 
 
 @dataclass
@@ -172,6 +173,42 @@ def loan_totals(rule: RecurringTransaction) -> tuple[Decimal, Decimal]:
 	repayment = (posted['paid'] or Decimal(0)) + sum((p.payment for p in coming), Decimal(0))
 	interest = (posted['interest'] or Decimal(0)) + sum((p.interest or Decimal(0) for p in coming), Decimal(0))
 	return repayment, interest
+
+
+MISSED = 'missed'  # a past due date with nothing recorded
+
+
+def _past_payment(rule: RecurringTransaction, number: int, due: date, balance: Decimal, occurrence) -> ScheduledPayment:
+	"""A loan's due date before next_due: what was posted, or what was planned and not paid."""
+	if occurrence is not None and occurrence.status == OccurrenceStatus.POSTED:
+		principal, interest = occurrence.principal or Decimal(0), occurrence.interest or Decimal(0)
+		charge = occurrence.amount - principal - interest
+		return ScheduledPayment(
+			number, due, occurrence.amount, principal, interest, balance - principal, charge, occurrence.status)
+	status = occurrence.status if occurrence is not None else MISSED
+	if status == OccurrenceStatus.SKIPPED or balance <= 0:
+		zero = Decimal(0)
+		return ScheduledPayment(number, due, zero, zero, zero, balance, zero, status)
+	planned = loan_payment(rule, number, balance)
+	return ScheduledPayment(
+		number, due, planned.amount, planned.principal, planned.interest, balance,
+		planned.amount - planned.principal - planned.interest, status)
+
+
+def loan_payments(rule: RecurringTransaction) -> list[ScheduledPayment]:
+	"""Every payment of a loan, in order: those before next_due as they were recorded (with
+	their status; the balance only drops for posted ones), then the rest projected from what is
+	still owed."""
+	terms = rule.loan
+	handled = {occurrence.due_date: occurrence for occurrence in rule.occurrences.all()}
+	payments, balance = [], terms.principal
+	for number, due in enumerate(islice(occurrences(rule.schedule()), terms.installments), 1):
+		if rule.next_due is not None and due >= rule.next_due:
+			break
+		payment = _past_payment(rule, number, due, balance, handled.get(due))
+		balance = payment.balance
+		payments.append(payment)
+	return payments + upcoming_payments(rule, terms.installments - len(payments))
 
 
 def _matching_store(rule: RecurringTransaction, on: date, title: str) -> Optional[Store]:

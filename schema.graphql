@@ -661,6 +661,11 @@ type LoanTermsType {
 
   """The planned payments from the first, as the loan was set up"""
   schedule: [ScheduledPaymentType!]!
+
+  """
+  Every payment: past ones as recorded, with their status, then the rest projected
+  """
+  payments: [ScheduledPaymentType!]!
 }
 
 """
@@ -680,6 +685,11 @@ type ScheduledPaymentType {
 
   """Loans: the extra charge on the balance, included in payment"""
   charge: Float
+
+  """
+  posted | skipped | pending | failed | queued | missed (past, nothing recorded); empty when still to come
+  """
+  status: String
 }
 
 type RecurringOccurrenceType {

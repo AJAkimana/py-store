@@ -18,7 +18,8 @@ from apps.budgets.schema.types import BudgetItemType, viewer_base_currency
 from apps.recurring.models import OccurrenceStatus, RecurringTransaction
 from apps.recurring.backfill import offered_dates
 from apps.recurring.posting import (
-	PostingError, loan_balance, loan_totals, planned_payment, scheduled_payments, upcoming_payments)
+	PostingError, loan_balance, loan_payments, loan_totals, planned_payment, scheduled_payments,
+	upcoming_payments)
 from apps.users import exchange_rates
 
 
@@ -60,6 +61,8 @@ class ScheduledPaymentType(graphene.ObjectType):
 	interest = graphene.Float()
 	balance = graphene.Float(description='Still owed after this payment')
 	charge = graphene.Float(description='Loans: the extra charge on the balance, included in payment')
+	status = graphene.String(
+		description='posted | skipped | pending | failed | queued | missed (past, nothing recorded); empty when still to come')
 
 
 class LoanTermsType(graphene.ObjectType):
@@ -79,6 +82,9 @@ class LoanTermsType(graphene.ObjectType):
 	schedule = graphene.List(
 		graphene.NonNull(ScheduledPaymentType), required=True,
 		description='The planned payments from the first, as the loan was set up')
+	payments = graphene.List(
+		graphene.NonNull(ScheduledPaymentType), required=True,
+		description='Every payment: past ones as recorded, with their status, then the rest projected')
 
 	def resolve_balance(terms, info):
 		return float(loan_balance(terms.rule))
@@ -91,6 +97,12 @@ class LoanTermsType(graphene.ObjectType):
 
 	def resolve_paid_installments(terms, info):
 		return terms.rule.occurrences.filter(status=OccurrenceStatus.POSTED).count()
+
+	def resolve_payments(terms, info):
+		try:
+			return loan_payments(terms.rule)
+		except PostingError:
+			return []
 
 	def resolve_schedule(terms, info):
 		plan = terms.repayment_schedule()

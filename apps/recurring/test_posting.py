@@ -10,7 +10,8 @@ from apps.recurring.models import (
 	LoanMethod, LoanTerms, OccurrenceStatus, RecurringOccurrence, RecurringStatus,
 	RecurringTransaction)
 from apps.recurring.posting import (
-	PostingError, PostingSummary, loan_balance, post_due_rules, post_occurrence, skip_occurrence)
+	MISSED, PostingError, PostingSummary, loan_balance, loan_payments, post_due_rules, post_occurrence,
+	skip_occurrence)
 from apps.recurring.test_models import make_user
 from apps.stores.models import Store
 from apps.users.currencies import get_or_create_currency
@@ -185,6 +186,32 @@ class LoanPostingTests(PostingTestCase):
 		self.assertEqual(second.principal + third.principal, Decimal(103000))
 		self.assertLess(second.amount, Decimal(100000))
 		self.assertEqual(loan_balance(rule), 0)
+
+	def test_payments_list_what_was_paid_then_the_projection(self):
+		rule = self.loan(requires_confirmation=True)
+		self.post(date(2027, 1, 31))
+		post_occurrence(rule.occurrences.get(), amount=Decimal(200000))
+		rule.refresh_from_db()
+		payments = loan_payments(rule)
+		self.assertEqual([p.number for p in payments], [1, 2, 3])
+		self.assertEqual([p.status for p in payments], [OccurrenceStatus.POSTED, None, None])
+		self.assertEqual((payments[0].payment, payments[0].balance), (Decimal(200000), Decimal(103000)))
+		self.assertEqual(payments[1].interest, Decimal(1030))
+		self.assertEqual(sum(p.principal for p in payments), Decimal(300000))
+		self.assertEqual(payments[-1].balance, 0)
+
+	def test_payments_mark_skipped_and_missed_dates(self):
+		rule = self.loan(requires_confirmation=True)
+		self.post(date(2027, 1, 31))
+		skip_occurrence(rule.occurrences.get())
+		rule.refresh_from_db()
+		rule.next_due = date(2027, 3, 31)  # as if February was never recorded
+		rule.save()
+		first, second, third = loan_payments(rule)
+		self.assertEqual((first.status, first.payment, first.balance), (OccurrenceStatus.SKIPPED, 0, Decimal(300000)))
+		self.assertEqual((second.status, second.balance), (MISSED, Decimal(300000)))
+		self.assertGreater(second.payment, 0)
+		self.assertEqual((third.status, third.balance), (None, 0))
 
 	def test_repaying_early_ends_the_loan(self):
 		rule = self.loan(requires_confirmation=True)

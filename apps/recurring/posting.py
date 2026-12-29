@@ -59,7 +59,7 @@ class ScheduledPayment:
 	principal: Optional[Decimal] = None
 	interest: Optional[Decimal] = None
 	balance: Optional[Decimal] = None  # loans: still owed after this payment
-	charge: Optional[Decimal] = None  # loans: fee on the balance plus its tax
+	charge: Optional[Decimal] = None  # loans: extra charge on the balance
 
 
 @dataclass
@@ -99,7 +99,7 @@ def loan_payment(
 	payment = rule.loan.plan(number, balance)[0]
 	if amount is None:
 		return Planned(payment.payment, payment.principal, payment.interest)
-	# Interest first, then the fee, then principal
+	# Interest first, then the extra charge, then principal
 	interest = min(payment.interest, amount)
 	charge = min(payment.charge, amount - interest)
 	return Planned(amount, min(amount - interest - charge, balance), interest)

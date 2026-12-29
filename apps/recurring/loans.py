@@ -17,11 +17,10 @@ the lender's figure when given, else the one that leaves nothing owed after the 
 	level = P × Π(1 + i_k) / Σ_k Π_{j>k}(1 + i_j),   with i_k = annual rate × days_k / 365
 so a 31-day month costs more interest than a 30-day one and repays less principal.
 
-Any method can add a fee on the balance (eg: loan insurance) and a tax on that fee, paid on
-top of each payment:
-	fee_k = balance × yearly fee rate × months per period / 12   (rounded up)
-	charge_k = fee_k + fee_k × tax rate
-eg: a 1% fee with 18% tax charges 1.18% a year of the balance.
+Any method can add an extra charge on the balance (eg: a fee with its tax, or insurance), paid
+on top of each payment:
+	charge_k = balance × yearly charge rate × months per period / 12
+eg: a 1% fee with 18% tax is a 1.18% charge.
 
 Every amount is rounded to the currency's decimals and the last payment settles what is
 left, so the principal parts always add up to the loan exactly. After an extra or a changed
@@ -29,7 +28,7 @@ payment, call loan_schedule again with the balance and the instalments left.
 """
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional, Sequence
 
 FIXED = 'fixed'
@@ -50,7 +49,7 @@ class Installment:
 	principal: Decimal
 	interest: Decimal
 	balance: Decimal  # what is still owed after this payment
-	charge: Decimal = Decimal(0)  # fee on the balance plus its tax, on top (eg: insurance)
+	charge: Decimal = Decimal(0)  # extra charge on the balance, on top (eg: a fee and its tax)
 
 
 def period_rate(annual_rate: Decimal, months_per_period: int) -> Decimal:
@@ -102,17 +101,15 @@ def loan_schedule(
 		*,
 		dates: Sequence[date] = (),
 		start: Optional[date] = None,
-		fee_rate: Decimal = Decimal(0),
-		fee_tax: Decimal = Decimal(0),
+		charge_rate: Decimal = Decimal(0),
 		level: Optional[Decimal] = None,
 ) -> list[Installment]:
 	"""The `count` payments that repay `principal` at `annual_rate` percent a year, one every
 	`months_per_period` months, numbered from `first_number`.
 
 	daily_annuity needs the payments' `dates` and the `start` day interest runs from. `level`
-	replaces the computed equal payment of annuity methods (the lender's figure). `fee_rate`
-	adds a yearly percent of the balance on top of each payment, plus `fee_tax` percent of that
-	fee. Raises ValueError
+	replaces the computed equal payment of annuity methods (the lender's figure), and
+	`charge_rate` adds a yearly percent of the balance on top of each payment. Raises ValueError
 	for a method, count, principal or rate that can't make a schedule."""
 	principal, annual_rate = Decimal(principal), Decimal(annual_rate)
 	if method not in METHODS:
@@ -129,8 +126,7 @@ def loan_schedule(
 
 	rate = Decimal(0) if method == FIXED else period_rate(annual_rate, months_per_period)
 	rates = daily_rates(annual_rate, dates[:count], start) if method == DAILY_ANNUITY else [rate] * count
-	fee_part = Decimal(fee_rate) / 100 * months_per_period / 12
-	tax_part = Decimal(fee_tax) / 100
+	charge_part = Decimal(charge_rate) / 100 * months_per_period / 12
 	if level is not None and method in LEVEL_METHODS:
 		level = rounded(Decimal(level))
 	elif method == EQUAL_PRINCIPAL:
@@ -144,8 +140,7 @@ def loan_schedule(
 	installments = []
 	for offset, period in enumerate(rates):
 		interest = rounded(balance * period)
-		fee = (balance * fee_part).quantize(step, rounding=ROUND_CEILING)
-		charge = fee + rounded(fee * tax_part)
+		charge = rounded(balance * charge_part)
 		is_last = offset == count - 1
 		paid = balance if is_last else _principal_part(method, balance, interest, level)
 		balance -= paid

@@ -193,7 +193,7 @@ class RecurringApiTests(GraphQLTestCase):
 	def test_daily_interest_loan_preview(self):
 		loan = {
 			'principal': 9600000, 'annualRate': 17, 'installments': 36, 'method': 'daily_annuity',
-			'disbursedOn': '2026-05-13', 'feeRate': 1, 'feeTax': 18, 'levelPayment': 339520,
+			'disbursedOn': '2026-05-13', 'chargeRate': 1.18, 'levelPayment': 339520,
 		}
 		preview = self.ok(PREVIEW, start='2026-05-25', loan=loan)['recurringSchedulePreview']
 		self.assertEqual(len(preview), 36)

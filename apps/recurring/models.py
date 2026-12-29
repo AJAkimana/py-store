@@ -228,11 +228,9 @@ class LoanTerms(BaseModel):
 		null=True, blank=True,
 		help_text='The day the money was received: the first interest runs from it. '
 		'One period before the first payment when empty.')
-	fee_rate = models.DecimalField(
+	charge_rate = models.DecimalField(
 		max_digits=9, decimal_places=6, default=0,
-		help_text='Yearly percent of the balance charged on top of each payment, eg: insurance.')
-	fee_tax = models.DecimalField(
-		max_digits=9, decimal_places=6, default=0, help_text='Tax on the fee, in percent.')
+		help_text='Yearly percent of the balance charged on top of each payment, eg: a fee with its tax.')
 	level_payment = _money_field(
 		null=True, blank=True,
 		help_text="The lender's equal payment (without the fee), used instead of the computed one.")
@@ -243,7 +241,7 @@ class LoanTerms(BaseModel):
 			models.CheckConstraint(condition=Q(principal__gt=0), name='loan_principal_positive'),
 			models.CheckConstraint(condition=Q(annual_rate__gte=0), name='loan_rate_not_negative'),
 			models.CheckConstraint(condition=Q(installments__gte=1), name='loan_installments_positive'),
-			models.CheckConstraint(condition=Q(fee_rate__gte=0, fee_tax__gte=0), name='loan_fee_not_negative'),
+			models.CheckConstraint(condition=Q(charge_rate__gte=0), name='loan_charge_not_negative'),
 			models.CheckConstraint(
 				condition=Q(level_payment__isnull=True) | Q(level_payment__gt=0), name='loan_level_payment_positive'),
 		]
@@ -279,8 +277,7 @@ class LoanTerms(BaseModel):
 		return loans.loan_schedule(
 			self.principal if balance is None else balance, self.annual_rate, count, self.method,
 			months_per_period=schedule.months_per_period, places=places, first_number=number,
-			dates=dates[number - 1:], start=start, fee_rate=self.fee_rate, fee_tax=self.fee_tax,
-			level=self.level_payment,
+			dates=dates[number - 1:], start=start, charge_rate=self.charge_rate, level=self.level_payment,
 		)
 
 	def repayment_schedule(self) -> list[loans.Installment]:

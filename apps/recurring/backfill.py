@@ -128,7 +128,7 @@ def _fingerprint(rule: RecurringTransaction) -> str:
 	terms = rule.loan_terms()
 	loan = [
 		str(terms.principal), str(terms.annual_rate), terms.installments, terms.method, str(terms.disbursed_on),
-		str(terms.fee_rate), str(terms.fee_tax), str(terms.level_payment),
+		str(terms.charge_rate), str(terms.level_payment),
 	] if terms else None
 	return json.dumps([
 		rule.description, str(rule.amount), str(rule.currency_id), rule.frequency, rule.interval,

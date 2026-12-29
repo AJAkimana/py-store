@@ -129,8 +129,7 @@ def loan_fields(loan: dict[str, Any]) -> dict[str, Any]:
 		'installments': installments,
 		'method': method,
 		'disbursed_on': loan.get('disbursed_on') or None,
-		'fee_rate': to_decimal(loan.get('fee_rate') or 0, 'fee rate', allow_zero=True),
-		'fee_tax': to_decimal(loan.get('fee_tax') or 0, 'tax on the fee', allow_zero=True),
+		'charge_rate': to_decimal(loan.get('charge_rate') or 0, 'extra charge', allow_zero=True),
 		'level_payment': level_payment if method in loans.LEVEL_METHODS else None,
 	}
 

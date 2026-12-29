@@ -642,12 +642,9 @@ type LoanTermsType {
   disbursedOn: Date
 
   """Yearly percent of the balance charged on top"""
-  feeRate: Float!
+  chargeRate: Float!
 
-  """Tax on the fee, in percent"""
-  feeTax: Float!
-
-  """The lender's equal payment, without the fee"""
+  """The lender's equal payment, without the extra charge"""
   levelPayment: Float
 
   """Still owed, after the posted payments"""
@@ -681,7 +678,7 @@ type ScheduledPaymentType {
   """Still owed after this payment"""
   balance: Float
 
-  """Loans: the fee on the balance plus its tax, included in payment"""
+  """Loans: the extra charge on the balance, included in payment"""
   charge: Float
 }
 
@@ -731,14 +728,13 @@ input LoanInput {
   """
   disbursedOn: Date
 
-  """Yearly percent of the balance charged on top"""
-  feeRate: Float = 0
-
-  """Tax on the fee, in percent"""
-  feeTax: Float = 0
+  """
+  Yearly percent of the balance charged on top, eg: 1.18 for a 1% fee with 18% tax
+  """
+  chargeRate: Float = 0
 
   """
-  annuity methods: the lender's equal payment, without the fee, used instead of the computed one
+  annuity methods: the lender's equal payment, without the extra charge, used instead of the computed one
   """
   levelPayment: Float
 }

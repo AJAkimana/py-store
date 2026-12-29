@@ -164,23 +164,26 @@ def upcoming_payments(rule: RecurringTransaction, count: int) -> list[ScheduledP
 	return [_from_installment(due, installment) for due, installment in zip(dates, plan)]
 
 
-def _matching_store(rule: RecurringTransaction, on: date) -> Optional[Store]:
+def _matching_store(rule: RecurringTransaction, on: date, title: str) -> Optional[Store]:
 	"""A transaction recorded by hand that this due date is, if any. Raises PostingError when it
 	already belongs to another due date."""
-	store = Store.objects.filter(user_id=rule.user_id, description=rule.description, action_date=on).first()
+	store = Store.objects.filter(user_id=rule.user_id, description=title, action_date=on).first()
 	if store is None:
 		return None
 	if RecurringOccurrence.objects.filter(store=store).exists():
-		raise PostingError(f'"{rule.description}" on {on} is already linked to another recurring transaction.')
+		raise PostingError(f'"{title}" on {on} is already linked to another recurring transaction.')
 	return store
 
 
-def auto_budget_link(rule: RecurringTransaction, on: date) -> Optional[BudgetAllocation]:
+def auto_budget_link(
+		rule: RecurringTransaction, on: date, title: Optional[str] = None) -> Optional[BudgetAllocation]:
 	"""The planned item of an active budget this expense counts toward on `on`: the rule's own
-	item when it has one, else an item with the rule's name. None for income or no match."""
+	item when it has one, else an item named like the transaction (`title`, the rule's by
+	default). None for income or no match."""
 	if rule.is_inflow:
 		return None
-	item_filter = Q(item_id=rule.item_id) if rule.item_id else Q(item__name__iexact=rule.description.strip())
+	name = (title or rule.description).strip()
+	item_filter = Q(item_id=rule.item_id) if rule.item_id else Q(item__name__iexact=name)
 	owner = BudgetOwner(user=rule.user)
 	return BudgetAllocation.objects.filter(
 		owner.filter('budget__'), item_filter,
@@ -193,12 +196,13 @@ def _auto_link_note(allocation: BudgetAllocation, notes: str) -> str:
 	return f'{note}\n{notes}' if notes else note
 
 
-def _new_store(rule: RecurringTransaction, on: date, amount: Decimal, rate: Optional[Decimal]) -> Store:
-	link = auto_budget_link(rule, on)
+def _new_store(
+		rule: RecurringTransaction, on: date, amount: Decimal, rate: Optional[Decimal], title: str) -> Store:
+	link = auto_budget_link(rule, on, title)
 	store = Store(
 		user_id=rule.user_id,
 		household_id=rule.household_id,
-		description=rule.description,
+		description=title,
 		notes=_auto_link_note(link, rule.notes) if link else rule.notes,
 		record_type=rule.record_type,
 		is_inflow=rule.is_inflow,
@@ -222,20 +226,23 @@ def post_occurrence(
 		amount: Optional[Decimal] = None,
 		on: Optional[date] = None,
 		rate: Optional[Decimal] = None,
+		title: Optional[str] = None,
 ) -> RecurringOccurrence:
 	"""
 	Record a due date as a transaction: on `on` (the due date by default), for `amount` (the
 	occurrence's override or the planned amount by default), converted at `rate` (that day's
-	rate by default). Raises PostingError, leaving nothing saved, when it can't be.
+	rate by default), titled `title` (the rule's by default; the rule keeps its own). Raises
+	PostingError, leaving nothing saved, when it can't be.
 	"""
 	rule = occurrence.rule
 	if occurrence.status == OccurrenceStatus.POSTED:
 		raise PostingError(f'{occurrence.due_date} is already posted.')
 	on = on or occurrence.due_date
+	title = (title or '').strip() or rule.description
 	planned = planned_payment(rule, occurrence.due_date, amount if amount is not None else occurrence.amount)
 
 	with transaction.atomic():
-		store = _matching_store(rule, on) or _new_store(rule, on, planned.amount, rate)
+		store = _matching_store(rule, on, title) or _new_store(rule, on, planned.amount, rate, title)
 		occurrence.store = store
 		occurrence.amount = planned.amount
 		occurrence.principal = planned.principal

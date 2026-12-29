@@ -243,15 +243,17 @@ def confirm_occurrence(
 		amount=None,
 		on: Optional[date] = None,
 		rate=None,
+		description: Optional[str] = None,
 ) -> RecurringOccurrence:
 	"""Post a due date that waits for confirmation, or retry one that failed, optionally with
-	another amount, day or exchange rate."""
+	another amount, day, exchange rate or title (for this transaction only)."""
 	if occurrence.status not in (OccurrenceStatus.PENDING, OccurrenceStatus.FAILED):
 		raise GraphQLError(f'{occurrence.due_date} is already {occurrence.get_status_display().lower()}')
 	amount = to_decimal(amount, 'amount') if amount is not None else None
 	rate = to_decimal(rate, 'exchange rate') if rate is not None else None
+	title = _text(description, 'title', max_length=200) if description is not None else None
 	try:
-		return post_occurrence(occurrence, amount=amount, on=on, rate=rate)
+		return post_occurrence(occurrence, amount=amount, on=on, rate=rate, title=title)
 	except PostingError as error:
 		raise GraphQLError(str(error)) from error
 

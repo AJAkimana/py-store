@@ -237,6 +237,14 @@ class BudgetAutoLinkTests(PostingTestCase):
 		december, _ = self.budget()
 		self.assertEqual(self.post_december().budget, december)
 
+	def test_an_edited_title_is_matched_instead_of_the_rules(self):
+		budget, item = self.budget(item_name='Netflix 4K')
+		rule = self.rule(start_date=date(2026, 12, 10), requires_confirmation=True)
+		self.post(date(2026, 12, 10))
+		post_occurrence(rule.occurrences.get(), title='Netflix 4K')
+		store = Store.objects.get()
+		self.assertEqual((store.description, store.budget, store.item), ('Netflix 4K', budget, item))
+
 	def test_the_rules_own_item_is_used_whatever_its_name(self):
 		budget, item = self.budget(item_name='Streaming')
 		store = self.post_december(item=item)

@@ -1114,11 +1114,15 @@ type AppMutations {
 
   """
   Post a due date waiting for confirmation, or retry a failed one, optionally changing
-  the amount (in the rule's currency), the day or the exchange rate.
+  the amount (in the rule's currency), the day, the exchange rate or the title. A changed
+  title is the transaction's only: the recurring transaction keeps its own.
   """
   confirmRecurringOccurrence(
     actionDate: Date
     amount: Float
+
+    """The transaction's title; the rule's when empty"""
+    description: String
     id: ID!
 
     """Units of the base currency per 1 of the rule's currency"""
@@ -1585,7 +1589,8 @@ type DeleteRecurringTransaction {
 
 """
 Post a due date waiting for confirmation, or retry a failed one, optionally changing
-the amount (in the rule's currency), the day or the exchange rate.
+the amount (in the rule's currency), the day, the exchange rate or the title. A changed
+title is the transaction's only: the recurring transaction keeps its own.
 """
 type ConfirmRecurringOccurrence {
   message: String

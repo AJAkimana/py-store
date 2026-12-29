@@ -82,7 +82,8 @@ class DeleteRecurringTransaction(graphene.Mutation):
 
 class ConfirmRecurringOccurrence(graphene.Mutation):
 	"""Post a due date waiting for confirmation, or retry a failed one, optionally changing
-	the amount (in the rule's currency), the day or the exchange rate."""
+	the amount (in the rule's currency), the day, the exchange rate or the title. A changed
+	title is the transaction's only: the recurring transaction keeps its own."""
 	message = graphene.String()
 	occurrence = graphene.Field(RecurringOccurrenceType)
 
@@ -91,11 +92,12 @@ class ConfirmRecurringOccurrence(graphene.Mutation):
 		amount = graphene.Float()
 		action_date = graphene.Date()
 		rate = graphene.Float(description='Units of the base currency per 1 of the rule\'s currency')
+		description = graphene.String(description="The transaction's title; the rule's when empty")
 
 	@login_required
-	def mutate(self, info, id, amount=None, action_date=None, rate=None):
+	def mutate(self, info, id, amount=None, action_date=None, rate=None, description=None):
 		occurrence = services.get_owned_occurrence(info.context.user, id)
-		occurrence = services.confirm_occurrence(occurrence, amount, action_date, rate)
+		occurrence = services.confirm_occurrence(occurrence, amount, action_date, rate, description)
 		return ConfirmRecurringOccurrence(message='Transaction recorded', occurrence=occurrence)
 
 

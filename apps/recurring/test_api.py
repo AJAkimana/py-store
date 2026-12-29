@@ -35,9 +35,9 @@ RULES = f'query($status: String) {{ recurringTransactions(status: $status) {{ {R
 OCCURRENCES = '''query($statuses: [String!]) {
   recurringOccurrences(statuses: $statuses) { id dueDate status plannedAmount amount
     store { id amount recurringId } rule { description } } }'''
-CONFIRM = '''mutation($id: ID!, $amount: Float, $date: Date) {
-  confirmRecurringOccurrence(id: $id, amount: $amount, actionDate: $date) {
-    occurrence { status amount store { amount actionDate recurringId } } } }'''
+CONFIRM = '''mutation($id: ID!, $amount: Float, $date: Date, $description: String) {
+  confirmRecurringOccurrence(id: $id, amount: $amount, actionDate: $date, description: $description) {
+    occurrence { status amount store { amount actionDate description recurringId } } } }'''
 SKIP = 'mutation($id: ID!) { skipRecurringOccurrence(id: $id) { occurrence { status } } }'
 PREVIEW = '''query($start: Date!, $amount: Float, $loan: LoanInput, $frequency: String, $count: Int) {
   recurringSchedulePreview(startDate: $start, amount: $amount, loan: $loan, frequency: $frequency,
@@ -162,6 +162,16 @@ class RecurringApiTests(GraphQLTestCase):
 		posted = self.ok(OCCURRENCES, statuses=['posted'])['recurringOccurrences']
 		self.assertEqual(len(posted), 1)
 		self.assertIn('not found', self.error(SKIP, user=make_user(), id=water['id']))
+
+	def test_confirming_with_another_title_keeps_the_rules(self):
+		rule = self.create(currency='RWF', amount=20000, requiresConfirmation=True)
+		post_due_rules(self.today)
+		[waiting] = self.ok(OCCURRENCES)['recurringOccurrences']
+		self.assertIn("can't be empty", self.error(CONFIRM, id=waiting['id'], description='  '))
+		confirmed = self.ok(CONFIRM, id=waiting['id'], description=' Netflix (family plan) ')
+		store = confirmed['confirmRecurringOccurrence']['occurrence']['store']
+		self.assertEqual(store['description'], 'Netflix (family plan)')
+		self.assertEqual(RecurringTransaction.objects.get(id=rule['id']).description, 'Netflix')
 
 	def test_retrying_a_failed_date(self):
 		rule = self.create()

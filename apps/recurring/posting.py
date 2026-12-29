@@ -59,6 +59,7 @@ class ScheduledPayment:
 	principal: Optional[Decimal] = None
 	interest: Optional[Decimal] = None
 	balance: Optional[Decimal] = None  # loans: still owed after this payment
+	charge: Optional[Decimal] = None  # loans: fee on the balance plus its tax
 
 
 @dataclass
@@ -95,16 +96,13 @@ def loan_payment(
 	"""Payment `number` of a loan when `balance` is still owed, recalculated over the payments
 	left so earlier extra or changed payments reshape the rest. With `amount` (an override),
 	only the split is worked out: interest on the balance first, the rest repays principal."""
-	terms = rule.loan
-	payment = loans.loan_schedule(
-		balance, terms.annual_rate, terms.installments - number + 1, terms.method,
-		months_per_period=rule.schedule().months_per_period, places=rule.money_places(),
-		first_number=number,
-	)[0]
+	payment = rule.loan.plan(number, balance)[0]
 	if amount is None:
 		return Planned(payment.payment, payment.principal, payment.interest)
+	# Interest first, then the fee, then principal
 	interest = min(payment.interest, amount)
-	return Planned(amount, min(amount - interest, balance), interest)
+	charge = min(payment.charge, amount - interest)
+	return Planned(amount, min(amount - interest - charge, balance), interest)
 
 
 def _planned_loan_payment(rule: RecurringTransaction, due: date, amount: Optional[Decimal]) -> Planned:
@@ -128,7 +126,7 @@ def planned_payment(rule: RecurringTransaction, due: date, amount: Optional[Deci
 
 def _from_installment(due: date, installment: loans.Installment) -> ScheduledPayment:
 	return ScheduledPayment(installment.number, due, installment.payment, installment.principal,
-		installment.interest, installment.balance)
+		installment.interest, installment.balance, installment.charge)
 
 
 def scheduled_payments(
@@ -161,9 +159,7 @@ def upcoming_payments(rule: RecurringTransaction, count: int) -> list[ScheduledP
 	balance = loan_balance(rule, before=rule.next_due)
 	if balance <= 0:
 		return []
-	plan = loans.loan_schedule(
-		balance, terms.annual_rate, terms.installments - number + 1, terms.method,
-		months_per_period=schedule.months_per_period, places=rule.money_places(), first_number=number)
+	plan = terms.plan(number, balance, schedule)
 	return [_from_installment(due, installment) for due, installment in zip(dates, plan)]
 
 

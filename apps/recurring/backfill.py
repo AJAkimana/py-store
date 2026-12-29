@@ -126,7 +126,10 @@ def offered_dates(rule: RecurringTransaction, today: Optional[date] = None) -> l
 def _fingerprint(rule: RecurringTransaction) -> str:
 	"""What a preview depends on: changing any of it makes the preview's token stale."""
 	terms = rule.loan_terms()
-	loan = [str(terms.principal), str(terms.annual_rate), terms.installments, terms.method] if terms else None
+	loan = [
+		str(terms.principal), str(terms.annual_rate), terms.installments, terms.method, str(terms.disbursed_on),
+		str(terms.fee_rate), str(terms.fee_tax), str(terms.level_payment),
+	] if terms else None
 	return json.dumps([
 		rule.description, str(rule.amount), str(rule.currency_id), rule.frequency, rule.interval,
 		rule.anchor_day, rule.anchor_month, str(rule.start_date), str(rule.end_date),

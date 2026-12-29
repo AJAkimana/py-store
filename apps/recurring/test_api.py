@@ -41,7 +41,7 @@ CONFIRM = '''mutation($id: ID!, $amount: Float, $date: Date, $description: Strin
 SKIP = 'mutation($id: ID!) { skipRecurringOccurrence(id: $id) { occurrence { status } } }'
 PREVIEW = '''query($start: Date!, $amount: Float, $loan: LoanInput, $frequency: String, $count: Int) {
   recurringSchedulePreview(startDate: $start, amount: $amount, loan: $loan, frequency: $frequency,
-    count: $count) { number dueDate payment principal interest balance } }'''
+    count: $count) { number dueDate payment principal interest balance charge } }'''
 
 
 def fake_rate(source, target, on=None):
@@ -189,6 +189,18 @@ class RecurringApiTests(GraphQLTestCase):
 		self.assertEqual(len(preview), 12)
 		self.assertEqual((preview[0]['payment'], preview[-1]['balance']), (112, 0))
 		self.assertIn('Enter an amount', self.error(PREVIEW, start='2027-01-31'))
+
+	def test_daily_interest_loan_preview(self):
+		loan = {
+			'principal': 9600000, 'annualRate': 17, 'installments': 36, 'method': 'daily_annuity',
+			'disbursedOn': '2026-05-13', 'feeRate': 1, 'feeTax': 18, 'levelPayment': 339520,
+		}
+		preview = self.ok(PREVIEW, start='2026-05-25', loan=loan)['recurringSchedulePreview']
+		self.assertEqual(len(preview), 36)
+		self.assertEqual((preview[1]['balance'], preview[1]['interest'], preview[1]['charge']), (9109096, 134481, 9159))
+		self.assertEqual(preview[-1]['balance'], 0)
+		late = dict(loan, disbursedOn='2026-06-01')
+		self.assertIn('on or before the first payment', self.error(PREVIEW, start='2026-05-25', loan=late))
 
 
 BACKFILL_PREVIEW = '''query($ruleId: ID!, $rows: [BackfillRowInput!]) {

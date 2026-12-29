@@ -59,6 +59,7 @@ class ScheduledPaymentType(graphene.ObjectType):
 	principal = graphene.Float()
 	interest = graphene.Float()
 	balance = graphene.Float(description='Still owed after this payment')
+	charge = graphene.Float(description='Loans: the fee on the balance plus its tax, included in payment')
 
 
 class LoanTermsType(graphene.ObjectType):
@@ -66,7 +67,11 @@ class LoanTermsType(graphene.ObjectType):
 	annual_rate = graphene.Float(required=True, description='Yearly interest, in percent')
 	installments = graphene.Int(required=True)
 	method = graphene.String(
-		required=True, description='fixed | annuity | equal_principal | interest_only')
+		required=True, description='fixed | annuity | equal_principal | interest_only | daily_annuity')
+	disbursed_on = graphene.Date(description='The day the money was received')
+	fee_rate = graphene.Float(required=True, description='Yearly percent of the balance charged on top')
+	fee_tax = graphene.Float(required=True, description='Tax on the fee, in percent')
+	level_payment = graphene.Float(description="The lender's equal payment, without the fee")
 	balance = graphene.Float(required=True, description='Still owed, after the posted payments')
 	paid_installments = graphene.Int(required=True)
 	total_repayment = graphene.Float(
@@ -242,7 +247,13 @@ class LoanInput(graphene.InputObjectType):
 	annual_rate = graphene.Float(default_value=0, description='Yearly interest, in percent')
 	installments = graphene.Int(required=True)
 	method = graphene.String(
-		default_value='fixed', description='fixed | annuity | equal_principal | interest_only')
+		default_value='fixed', description='fixed | annuity | equal_principal | interest_only | daily_annuity')
+	disbursed_on = graphene.Date(
+		description='The day the money was received; one period before the first payment by default')
+	fee_rate = graphene.Float(default_value=0, description='Yearly percent of the balance charged on top')
+	fee_tax = graphene.Float(default_value=0, description='Tax on the fee, in percent')
+	level_payment = graphene.Float(
+		description="annuity methods: the lender's equal payment, without the fee, used instead of the computed one")
 
 
 class RecurringTransactionInput(graphene.InputObjectType):

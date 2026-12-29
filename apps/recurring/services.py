@@ -112,17 +112,38 @@ def build_schedule(data: dict[str, Any], count: Optional[int] = None) -> Schedul
 	return Schedule(frequency, interval, anchor_day, anchor_month, start, end, count)
 
 
-def loan_plan(loan: dict[str, Any], schedule: Schedule, places: int) -> list[loans.Installment]:
-	"""The repayment schedule of loan input, checked."""
-	method = _choice(loan.get('method'), LoanMethod.values, 'loan method', LoanMethod.FIXED)
+def _optional_decimal(value, label: str) -> Optional[Decimal]:
+	return None if value in (None, '') else to_decimal(value, label)
+
+
+def loan_fields(loan: dict[str, Any]) -> dict[str, Any]:
+	"""The LoanTerms fields of loan input, checked."""
 	installments = loan.get('installments') or 0
 	if installments < 1:
 		raise GraphQLError('A loan needs at least 1 instalment')
-	principal = to_decimal(loan.get('principal'), 'loan amount')
-	annual_rate = to_decimal(loan.get('annual_rate') or 0, 'interest rate', allow_zero=True)
-	return loans.loan_schedule(
-		principal, annual_rate, installments, method,
-		months_per_period=schedule.months_per_period, places=places)
+	method = _choice(loan.get('method'), LoanMethod.values, 'loan method', LoanMethod.FIXED)
+	level_payment = _optional_decimal(loan.get('level_payment'), 'lender payment')
+	return {
+		'principal': to_decimal(loan.get('principal'), 'loan amount'),
+		'annual_rate': to_decimal(loan.get('annual_rate') or 0, 'interest rate', allow_zero=True),
+		'installments': installments,
+		'method': method,
+		'disbursed_on': loan.get('disbursed_on') or None,
+		'fee_rate': to_decimal(loan.get('fee_rate') or 0, 'fee rate', allow_zero=True),
+		'fee_tax': to_decimal(loan.get('fee_tax') or 0, 'tax on the fee', allow_zero=True),
+		'level_payment': level_payment if method in loans.LEVEL_METHODS else None,
+	}
+
+
+def loan_plan(loan: dict[str, Any], schedule: Schedule, places: int) -> list[loans.Installment]:
+	"""The repayment schedule of loan input, checked."""
+	terms = LoanTerms(**loan_fields(loan))
+	if terms.disbursed_on and terms.disbursed_on > schedule.start:
+		raise GraphQLError('The money must be received on or before the first payment')
+	try:
+		return terms.plan(schedule=schedule, places=places)
+	except ValueError as error:
+		raise GraphQLError(str(error)) from error
 
 
 def _validate_links(user, rule: RecurringTransaction, data: dict[str, Any]) -> None:
@@ -191,12 +212,7 @@ def save_rule(user, data: dict[str, Any], rule: Optional[RecurringTransaction] =
 	with transaction.atomic():
 		rule.save()
 		if loan:
-			LoanTerms.objects.update_or_create(rule=rule, defaults={
-				'principal': to_decimal(loan.get('principal'), 'loan amount'),
-				'annual_rate': to_decimal(loan.get('annual_rate') or 0, 'interest rate', allow_zero=True),
-				'installments': loan['installments'],
-				'method': loan.get('method') or LoanMethod.FIXED,
-			})
+			LoanTerms.objects.update_or_create(rule=rule, defaults=loan_fields(loan))
 		else:
 			LoanTerms.objects.filter(rule=rule).delete()
 		rule = RecurringTransaction.objects.get(pk=rule.pk)

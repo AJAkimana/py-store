@@ -1,9 +1,24 @@
+from datetime import date
 from decimal import Decimal
 
 from django.test import SimpleTestCase
 
 from apps.recurring.loans import (
-	ANNUITY, EQUAL_PRINCIPAL, FIXED, INTEREST_ONLY, loan_schedule, period_rate)
+	ANNUITY, DAILY_ANNUITY, EQUAL_PRINCIPAL, FIXED, INTEREST_ONLY, loan_schedule, period_rate)
+
+# A bank's schedule: 9,600,000 RWF at 17% over 3 years, received 13 May 2026, paid every 25th,
+# with a 1% yearly fee on the balance plus 18% tax on it. (payment, balance) of the first 8.
+BANK_DATES = [date(2026 + (4 + k) // 12, (4 + k) % 12 + 1, 25) for k in range(36)]
+BANK_ROWS = [
+	(348961, 9314135), (348679, 9109096), (348479, 8896854), (348270, 8685790),
+	(348062, 8471679), (347851, 8250530), (347634, 8030134), (347417, 7802816),
+]
+
+
+def bank_plan(level=None):
+	return loan_schedule(
+		Decimal(9600000), Decimal(17), 36, DAILY_ANNUITY, places=0, dates=BANK_DATES,
+		start=date(2026, 5, 13), fee_rate=Decimal(1), fee_tax=Decimal(18), level=level)
 
 
 def total(installments, part):
@@ -55,3 +70,44 @@ class LoanScheduleTests(SimpleTestCase):
 				(Decimal(100), 5, 0, ANNUITY), (Decimal(100), 5, 3, 'balloon')):
 			with self.assertRaises(ValueError):
 				loan_schedule(*args)
+
+
+class DailyAnnuityTests(SimpleTestCase):
+	def test_matches_the_bank_schedule_with_its_payment(self):
+		plan = bank_plan(level=Decimal(339520))
+		self.assertEqual([p.balance for p in plan[:8]], [balance for _, balance in BANK_ROWS])
+		# The bank rounds its fee a little differently: within 2 RWF a payment
+		for installment, (payment, _) in zip(plan, BANK_ROWS):
+			self.assertLessEqual(abs(installment.payment - payment), 2)
+		self.assertEqual(plan[-1].balance, 0)
+
+	def test_interest_counts_the_days(self):
+		plan = bank_plan(level=Decimal(339520))
+		# 12 days from 13 May, then a 31-day June and a 30-day July
+		self.assertEqual([p.interest for p in plan[:3]], [Decimal(53655), Decimal(134481), Decimal(127278)])
+		self.assertEqual(plan[1].principal + plan[1].interest, Decimal(339520))
+		self.assertEqual(plan[1].charge, Decimal(7762 + 1397))
+
+	def test_computed_payment_repays_the_loan_exactly(self):
+		plan = bank_plan()
+		level = plan[0].principal + plan[0].interest
+		self.assertEqual(level, Decimal(339557))
+		self.assertEqual({p.principal + p.interest for p in plan[:-1]}, {level})
+		self.assertEqual(total(plan, 'principal'), Decimal(9600000))
+		self.assertLess(abs(plan[-1].principal + plan[-1].interest - level), 1000)
+
+	def test_needs_dates_and_a_start(self):
+		with self.assertRaises(ValueError):
+			loan_schedule(Decimal(1000), Decimal(10), 3, DAILY_ANNUITY)
+		with self.assertRaises(ValueError):
+			loan_schedule(Decimal(1000), Decimal(10), 3, DAILY_ANNUITY, dates=BANK_DATES[:2], start=date(2026, 5, 1))
+
+	def test_a_fee_and_a_lender_payment_work_with_other_methods(self):
+		plan = loan_schedule(
+			Decimal(1200000), Decimal(12), 12, ANNUITY, places=0, fee_rate=Decimal(1), level=Decimal(100000))
+		self.assertEqual(plan[0].charge, Decimal(1000))
+		self.assertEqual(plan[0].payment, Decimal(101000))
+		self.assertEqual(plan[-1].balance, 0)
+		# equal_principal has no level payment to replace
+		plan = loan_schedule(Decimal(1200), Decimal(0), 12, EQUAL_PRINCIPAL, level=Decimal(500))
+		self.assertEqual(plan[0].payment, Decimal(100))

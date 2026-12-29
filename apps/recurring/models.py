@@ -11,6 +11,8 @@ posted transaction is converted to its base currency at the rate of its due date
 other transaction, so rules stay out of apps.households.currency_change.
 """
 from datetime import date
+from decimal import Decimal
+from itertools import islice
 from typing import Optional
 
 from django.core.exceptions import ValidationError
@@ -22,7 +24,7 @@ from app_utils.constants import STORE_CHOICES
 from apps.households.models import Household
 from apps.properties.models import Property
 from apps.recurring import loans
-from apps.recurring.schedule import MONTHLY, YEARLY, Schedule, occurrences
+from apps.recurring.schedule import MONTHLY, YEARLY, Schedule, clamped_date, occurrences
 from apps.users.models import Currency, User
 from d2dstore.models import (
 	MONEY_DECIMAL_PLACES, MONEY_MAX_DIGITS, RATE_DECIMAL_PLACES, RATE_MAX_DIGITS, BaseModel)
@@ -58,6 +60,7 @@ class LoanMethod(models.TextChoices):
 	ANNUITY = loans.ANNUITY, 'Fixed payments with interest'
 	EQUAL_PRINCIPAL = loans.EQUAL_PRINCIPAL, 'Equal principal plus interest'
 	INTEREST_ONLY = loans.INTEREST_ONLY, 'Interest only, principal at the end'
+	DAILY_ANNUITY = loans.DAILY_ANNUITY, 'Fixed payments, interest by the day (banks)'
 
 
 def _money_field(**options):
@@ -221,6 +224,18 @@ class LoanTerms(BaseModel):
 		max_digits=9, decimal_places=6, default=0, help_text='Yearly interest, in percent.')
 	installments = models.PositiveIntegerField(validators=[MinValueValidator(1)])
 	method = models.CharField(max_length=20, choices=LoanMethod.choices, default=LoanMethod.FIXED)
+	disbursed_on = models.DateField(
+		null=True, blank=True,
+		help_text='The day the money was received: the first interest runs from it. '
+		'One period before the first payment when empty.')
+	fee_rate = models.DecimalField(
+		max_digits=9, decimal_places=6, default=0,
+		help_text='Yearly percent of the balance charged on top of each payment, eg: insurance.')
+	fee_tax = models.DecimalField(
+		max_digits=9, decimal_places=6, default=0, help_text='Tax on the fee, in percent.')
+	level_payment = _money_field(
+		null=True, blank=True,
+		help_text="The lender's equal payment (without the fee), used instead of the computed one.")
 
 	class Meta:
 		db_table = 'recurring_loan_terms'
@@ -228,18 +243,49 @@ class LoanTerms(BaseModel):
 			models.CheckConstraint(condition=Q(principal__gt=0), name='loan_principal_positive'),
 			models.CheckConstraint(condition=Q(annual_rate__gte=0), name='loan_rate_not_negative'),
 			models.CheckConstraint(condition=Q(installments__gte=1), name='loan_installments_positive'),
+			models.CheckConstraint(condition=Q(fee_rate__gte=0, fee_tax__gte=0), name='loan_fee_not_negative'),
+			models.CheckConstraint(
+				condition=Q(level_payment__isnull=True) | Q(level_payment__gt=0), name='loan_level_payment_positive'),
 		]
 
 	def __str__(self):
 		return f'{self.rule.description}: {self.principal} over {self.installments}'
 
+	def interest_start(self, first_due: date, months_per_period: int) -> date:
+		"""The day the first payment's interest runs from."""
+		if self.disbursed_on:
+			return self.disbursed_on
+		month = first_due.year * 12 + first_due.month - 1 - months_per_period
+		return clamped_date(month // 12, month % 12 + 1, first_due.day)
+
+	def plan(
+			self,
+			number: int = 1,
+			balance: Optional[Decimal] = None,
+			schedule: Optional[Schedule] = None,
+			places: Optional[int] = None,
+	) -> list[loans.Installment]:
+		"""The payments from payment `number` on, when `balance` is still owed before it (the
+		principal by default). `schedule` and `places` default to the rule's, so unsaved terms
+		can preview a schedule."""
+		schedule = schedule or self.rule.schedule()
+		places = self.rule.money_places() if places is None else places
+		dates = list(islice(occurrences(schedule), self.installments))
+		count = self.installments - number + 1
+		if number > 1:
+			start = dates[number - 2] if number - 2 < len(dates) else None
+		else:
+			start = self.interest_start(dates[0], schedule.months_per_period) if dates else None
+		return loans.loan_schedule(
+			self.principal if balance is None else balance, self.annual_rate, count, self.method,
+			months_per_period=schedule.months_per_period, places=places, first_number=number,
+			dates=dates[number - 1:], start=start, fee_rate=self.fee_rate, fee_tax=self.fee_tax,
+			level=self.level_payment,
+		)
+
 	def repayment_schedule(self) -> list[loans.Installment]:
 		"""Every planned payment, from the first."""
-		return loans.loan_schedule(
-			self.principal, self.annual_rate, self.installments, self.method,
-			months_per_period=self.rule.schedule().months_per_period,
-			places=self.rule.money_places(),
-		)
+		return self.plan()
 
 	def payments_by_date(self) -> dict[date, loans.Installment]:
 		"""The planned payments keyed by due date."""

@@ -635,8 +635,20 @@ type LoanTermsType {
   annualRate: Float!
   installments: Int!
 
-  """fixed | annuity | equal_principal | interest_only"""
+  """fixed | annuity | equal_principal | interest_only | daily_annuity"""
   method: String!
+
+  """The day the money was received"""
+  disbursedOn: Date
+
+  """Yearly percent of the balance charged on top"""
+  feeRate: Float!
+
+  """Tax on the fee, in percent"""
+  feeTax: Float!
+
+  """The lender's equal payment, without the fee"""
+  levelPayment: Float
 
   """Still owed, after the posted payments"""
   balance: Float!
@@ -668,6 +680,9 @@ type ScheduledPaymentType {
 
   """Still owed after this payment"""
   balance: Float
+
+  """Loans: the fee on the balance plus its tax, included in payment"""
+  charge: Float
 }
 
 type RecurringOccurrenceType {
@@ -708,8 +723,24 @@ input LoanInput {
   annualRate: Float = 0
   installments: Int!
 
-  """fixed | annuity | equal_principal | interest_only"""
+  """fixed | annuity | equal_principal | interest_only | daily_annuity"""
   method: String = "fixed"
+
+  """
+  The day the money was received; one period before the first payment by default
+  """
+  disbursedOn: Date
+
+  """Yearly percent of the balance charged on top"""
+  feeRate: Float = 0
+
+  """Tax on the fee, in percent"""
+  feeTax: Float = 0
+
+  """
+  annuity methods: the lender's equal payment, without the fee, used instead of the computed one
+  """
+  levelPayment: Float
 }
 
 type BackfillPreviewType {

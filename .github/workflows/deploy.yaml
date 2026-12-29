@@ -1,4 +1,4 @@
-name: D2D Store API CI/CD
+name: D2DTx Tracker API CI/CD
 
 # Pull requests run the checks only. Pushes to develop run the checks, then deploy.
 on:

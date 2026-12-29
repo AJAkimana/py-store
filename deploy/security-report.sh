@@ -182,5 +182,5 @@ if [[ $RAW -eq 1 ]]; then
 	cat "$TMP/accepted.log" "$TMP/invalid.log" "$TMP/realuser.log" "$TMP/failedauth.log" | sort
 fi
 
-printf '\nApp sign-ins (D2DStore): see the Security page, or run in the backend folder:\n'
+printf '\nApp sign-ins (D2DTx Tracker): see the Security page, or run in the backend folder:\n'
 printf '  .venv/bin/python manage.py login_report --since "%s" --until "%s"\n' "$FROM" "$TO"

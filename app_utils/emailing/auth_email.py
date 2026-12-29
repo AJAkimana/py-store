@@ -29,7 +29,7 @@ def _send(user, subject: str, body_html: str, preheader: str, to_email: str = No
 def send_test_email():
 	user_email = 'akimanaja17@gmail.com'
 	subject = 'Test email'
-	body = email_paragraph('This is a test email from D2DStore. If you can read this, email delivery is working.')
+	body = email_paragraph('This is a test email from D2DTx Tracker. If you can read this, email delivery is working.')
 	html = render_email(subject, 'Akimana Jean', body, email=user_email, preheader='Email delivery is working.')
 	return smtp_send_email([user_email], 'Testing email', html)
 
@@ -42,7 +42,7 @@ def send_password_reset_code_email(user, code: str, valid_minutes: int):
 		+ email_paragraph(f'It expires in <strong>{valid_minutes} minutes</strong>.')
 		+ email_paragraph("If you didn't ask to reset your password, you can ignore this email.", muted=True)
 	)
-	return _send(user, 'Reset your D2DStore password', body, f'Your password reset code is {code}.')
+	return _send(user, 'Reset your D2DTx Tracker password', body, f'Your password reset code is {code}.')
 
 
 def send_mfa_code_email(user, code: str, valid_minutes: int):
@@ -53,7 +53,7 @@ def send_mfa_code_email(user, code: str, valid_minutes: int):
 		+ email_paragraph(f'It expires in <strong>{valid_minutes} minutes</strong>.')
 		+ email_paragraph("If you didn't try to sign in, change your password right away.", muted=True)
 	)
-	return _send(user, 'Your D2DStore verification code', body, f'Your verification code is {code}.')
+	return _send(user, 'Your D2DTx Tracker verification code', body, f'Your verification code is {code}.')
 
 
 def send_mfa_change_email(user, event: str):
@@ -64,23 +64,23 @@ def send_mfa_change_email(user, event: str):
 		+ email_callout("<strong>Wasn't you?</strong> Change your password right away and review your "
 			"security settings.", tone='warning')
 	)
-	return _send(user, subject, body, message, email_subject=f'D2DStore security alert: {subject}')
+	return _send(user, subject, body, message, email_subject=f'D2DTx Tracker security alert: {subject}')
 
 
 def send_user_invite_email(user, temp_password: str, login_url: str, valid_days: int):
 	"""Invite a new user with their temporary password. Returns {has_error, message}."""
 	body = (
-		email_paragraph('An account was created for you on D2DStore. Sign in with these details:')
+		email_paragraph('An account was created for you on D2DTx Tracker. Sign in with these details:')
 		+ email_details([
 			('Email', escape(user.email)),
 			('Temporary password', f'<span style="font-family:Menlo, Consolas, monospace; letter-spacing:1px;">'
 				f'{escape(temp_password)}</span>'),
 		])
-		+ email_button('Sign in to D2DStore', login_url)
+		+ email_button('Sign in to D2DTx Tracker', login_url)
 		+ email_paragraph(f"You'll be asked to choose your own password when you first sign in. "
 			f"The temporary password expires in <strong>{valid_days} days</strong>.", muted=True)
 	)
-	return _send(user, "You've been invited to D2DStore", body, 'Your account is ready. Sign in to get started.')
+	return _send(user, "You've been invited to D2DTx Tracker", body, 'Your account is ready. Sign in to get started.')
 
 
 def send_admin_password_reset_email(user, temp_password: str, login_url: str, valid_days: int):
@@ -93,12 +93,12 @@ def send_admin_password_reset_email(user, temp_password: str, login_url: str, va
 			('Temporary password', f'<span style="font-family:Menlo, Consolas, monospace; letter-spacing:1px;">'
 				f'{escape(temp_password)}</span>'),
 		])
-		+ email_button('Sign in to D2DStore', login_url)
+		+ email_button('Sign in to D2DTx Tracker', login_url)
 		+ email_paragraph(f"You'll be asked to choose a new password when you sign in. "
 			f"The temporary password expires in <strong>{valid_days} days</strong>.", muted=True)
 		+ email_callout("<strong>Didn't ask for this?</strong> Contact your administrator.", tone='warning')
 	)
-	return _send(user, 'Your D2DStore password was reset', body,
+	return _send(user, 'Your D2DTx Tracker password was reset', body,
 		'An administrator reset your password. Sign in with your temporary password.')
 
 
@@ -107,7 +107,7 @@ def send_account_disabled_email(user):
 		email_paragraph('Your account was disabled by an administrator and you were signed out. Your data is kept.')
 		+ email_paragraph('Contact your administrator if you think this is a mistake.', muted=True)
 	)
-	return _send(user, 'Your D2DStore account was disabled', body, 'An administrator disabled your account.')
+	return _send(user, 'Your D2DTx Tracker account was disabled', body, 'An administrator disabled your account.')
 
 
 def send_login_lockout_alert(to_email: str, locked: str, attempts: list, minutes: int):
@@ -126,11 +126,11 @@ def send_login_lockout_alert(to_email: str, locked: str, attempts: list, minutes
 		email_paragraph(f'Sign-ins for <strong>{escape(locked)}</strong> failed {len(attempts)} times in a row, '
 			f'so they are refused for up to {minutes} minutes.')
 		+ email_paragraph(f'Recent failed attempts:<ul>{rows}</ul>')
-		+ email_paragraph('Review them on the Security page in D2DStore. If the IP address keeps coming back, '
+		+ email_paragraph('Review them on the Security page in D2DTx Tracker. If the IP address keeps coming back, '
 			'block it on the server firewall.', muted=True)
 	)
 	html = render_email(subject, 'Administrator', body, email=to_email, preheader=f'{len(attempts)} failed sign-ins.')
-	return smtp_send_email([to_email], f'D2DStore security alert: {subject}', html)
+	return smtp_send_email([to_email], f'D2DTx Tracker security alert: {subject}', html)
 
 
 def send_email_changed_email(user, old_email: str):
@@ -140,5 +140,5 @@ def send_email_changed_email(user, old_email: str):
 		+ email_details([('Old email', escape(old_email)), ('New email', escape(user.email))])
 		+ email_paragraph('Sign in with the new address from now on.', muted=True)
 	)
-	return _send(user, 'Your D2DStore email address was changed', body,
+	return _send(user, 'Your D2DTx Tracker email address was changed', body,
 		'Your account now uses a different email address.', to_email=old_email)

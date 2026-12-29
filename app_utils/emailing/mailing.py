@@ -4,7 +4,7 @@ from html import escape, unescape
 from django.core.mail import EmailMultiAlternatives
 from d2dstore.settings import DEFAULT_FROM_EMAIL, FRONTEND_URL
 
-BRAND_NAME = 'D2DStore'
+BRAND_NAME = 'D2DTx Tracker'
 
 # Palette, matching the web app's default primary colour.
 PRIMARY = '#1976d2'

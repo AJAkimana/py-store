@@ -1,45 +1,30 @@
-## D2DStore - GraphQL
-D2DStore: Day to Day transaction management
+# D2DTx Tracker API
 
-### Technologies
-- Language: Python 3.12 (version pinned in `.python-version`)
-- Framework: Django 5.2 LTS
-- API: GraphQL (graphene-django 3.2, JWT auth with django-graphql-jwt 0.4), plus a small DRF API
-- Database: PostgreSQL 14 or later (Django 5.2 refuses older servers)
-- Package manager: Pipenv (`Pipfile` / `Pipfile.lock`); production installs from `requirements.txt`
+The backend of Day 2 Day Transactions Tracker (D2DTx), a money tracker for a household. It stores transactions, budgets, assets and recurring charges (subscriptions, rent, loans), converts every amount to the household's currency at the rate of its date, and runs the scheduled jobs that record due payments and send budget alerts.
 
-### Installation
-#### macOS: build prerequisites
-`psycopg2` is compiled from source, so it needs OpenSSL and the PostgreSQL client tools.
-Put the PostgreSQL version you run first on the `PATH`, so `pg_config` (used to build `psycopg2`)
-and `pg_dump` (used by `dbbackup`) match the server. A `pg_dump` older than the server refuses to run.
-```bash
-brew install openssl@3 postgresql@16
-export PATH="$(brew --prefix postgresql@16)/bin:$PATH"
-export LDFLAGS="-L$(brew --prefix openssl@3)/lib"
-export CPPFLAGS="-I$(brew --prefix openssl@3)/include"
-```
+Serves the [D2DTx Tracker UI](../ui) through a GraphQL API.
 
-#### Python setup
-```bash
-pyenv install -s "$(cat .python-version)"   # or any Python 3.12
-pipenv install --dev
-cp .env.example app.env                      # then fill in the values
-pipenv run migrate
-pipenv run start
-```
+## Stack
 
-### Common commands
+Python 3.12 · Django 5.2 · graphene-django (JWT auth) · PostgreSQL 14+ · Pipenv
+
+## Setup
+
+1. Have Python 3.12 and PostgreSQL 14 or later. `psycopg2` builds from source: on macOS put Homebrew's `postgresql` and `openssl` on the build path first. Use a `pg_dump` at least as new as the server, or backups fail.
+2. Install the dependencies: `pipenv install --dev`
+3. Copy `.env.example` to `app.env` and fill in the database and mail settings.
+4. Create the tables: `pipenv run migrate`
+5. Start the dev server: `pipenv run start` (http://localhost:8000)
+
+## Everyday commands
+
 | Command | What it does |
 |---|---|
-| `pipenv run start` | Development server (production runs gunicorn, see `deploy/`) |
-| `pipenv run migrate` | Apply migrations |
 | `pipenv run manage test` | Run the tests |
-| `pipenv run format` / `format-check` | Format with autopep8 / check formatting (settings in `pyproject.toml`) |
-| `pipenv run lint` | pylint with pylint-django; fails below the `fail-under` score in `pyproject.toml` |
-| `pipenv run graphql-schema` | Export the GraphQL schema to `schema.graphql` |
+| `pipenv run format` | Format the code (autopep8) |
+| `pipenv run lint` | Lint (pylint) |
+| `pipenv run graphql-schema` | Export the schema to `schema.graphql` for the UI |
 
-### Updating dependencies
-1. Change versions in `Pipfile`, then run `pipenv lock` and `pipenv sync --dev`.
-2. Regenerate the production file: `pipenv requirements --hash > requirements.txt`.
-3. Run the tests, `pipenv run lint` and `pipenv run manage check --deploy` before deploying.
+## Deployment
+
+Production runs gunicorn behind nginx, with scheduled jobs installed through `manage.py crontab add`; the unit files are in [deploy/](deploy). Production installs from `requirements.txt`, regenerated with `pipenv requirements --hash > requirements.txt` after changing the `Pipfile`.

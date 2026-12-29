@@ -1,10 +1,10 @@
-# systemd service for the D2DStore backend, started on demand by gunicorn.socket.
+# systemd service for the D2DTx Tracker backend, started on demand by gunicorn.socket.
 # Runs from the production venv (~/store/be/.venv), not pipenv.
 # Settings come from ~/store/be/app.env (loaded by d2dstore/settings.py); production needs at least:
 #   DEBUG=false  FORCE_SCRIPT_NAME=/server  FRONTEND_URL=https://store.akimanaja.com
 # Change `deploy` / /home/deploy if the server uses another user.
 [Unit]
-Description=D2DStore gunicorn
+Description=D2DTx Tracker gunicorn
 Requires=gunicorn.socket
 After=network.target
 

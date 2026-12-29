@@ -77,7 +77,7 @@ class UserQuery(graphene.ObjectType):
 		return paginate_data(filter_managed_users(search, status), page_count, page_number)
 
 	def resolve_welcome(self, info, **kwargs):
-		message = 'Welcome to the D2DStore system'
+		message = 'Welcome to D2DTx Tracker'
 		return {'message': message}
 
 	@login_required

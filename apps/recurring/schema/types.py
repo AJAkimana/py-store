@@ -16,8 +16,9 @@ from app_utils.model_types.store import HouseholdType, StoreType
 from app_utils.model_types.user import CurrencyType
 from apps.budgets.schema.types import BudgetItemType, viewer_base_currency
 from apps.recurring.models import OccurrenceStatus, RecurringTransaction
+from apps.recurring.backfill import offered_dates
 from apps.recurring.posting import (
-	PostingError, loan_balance, planned_payment, scheduled_payments, upcoming_payments)
+	PostingError, loan_balance, loan_totals, planned_payment, scheduled_payments, upcoming_payments)
 from apps.users import exchange_rates
 
 
@@ -68,12 +69,21 @@ class LoanTermsType(graphene.ObjectType):
 		required=True, description='fixed | annuity | equal_principal | interest_only')
 	balance = graphene.Float(required=True, description='Still owed, after the posted payments')
 	paid_installments = graphene.Int(required=True)
+	total_repayment = graphene.Float(
+		required=True, description='Everything repaid over the loan: posted payments plus the projected rest')
+	total_interest = graphene.Float(required=True, description='The interest part of total_repayment')
 	schedule = graphene.List(
 		graphene.NonNull(ScheduledPaymentType), required=True,
 		description='The planned payments from the first, as the loan was set up')
 
 	def resolve_balance(terms, info):
 		return float(loan_balance(terms.rule))
+
+	def resolve_total_repayment(terms, info):
+		return float(loan_totals(terms.rule)[0])
+
+	def resolve_total_interest(terms, info):
+		return float(loan_totals(terms.rule)[1])
 
 	def resolve_paid_installments(terms, info):
 		return terms.rule.occurrences.filter(status=OccurrenceStatus.POSTED).count()
@@ -83,10 +93,54 @@ class LoanTermsType(graphene.ObjectType):
 		return scheduled_payments(terms.rule.schedule(), len(plan), plan=plan)
 
 
+class PastDueType(graphene.ObjectType):
+	"""Past due dates not recorded yet, offered to fill once"""
+	count = graphene.Int(required=True)
+	first = graphene.Date()
+	last = graphene.Date()
+
+
+class BackfillRowType(graphene.ObjectType):
+	due_date = graphene.Date(required=True)
+	status = graphene.String(required=True, description=(
+		'new | existing (a transaction recorded by hand: it will be linked) | taken (linked to '
+		'another recurring transaction) | no_rate | repaid (a loan repaid by then) | skipped'))
+	include = graphene.Boolean(required=True)
+	amount = graphene.Float(description="In the rule's currency")
+	principal = graphene.Float()
+	interest = graphene.Float()
+	balance = graphene.Float(description='Loans: still owed after this payment')
+	rate = graphene.Float(description="Units of the base currency per 1 of the rule's currency")
+	rate_date = graphene.Date(description='The day the rate was published')
+	base_amount = graphene.Float()
+	budget_name = graphene.String(required=True, description='The budget it will be linked to')
+	item_name = graphene.String(required=True)
+
+
+class BackfillPreviewType(graphene.ObjectType):
+	token = graphene.String(required=True, description='Send it back to fill exactly this')
+	currency = graphene.Field(CurrencyType, required=True)
+	base = graphene.Field(CurrencyType, required=True)
+	rows = graphene.List(graphene.NonNull(BackfillRowType), required=True)
+	count = graphene.Int(required=True, description='Dates that will be recorded')
+	total = graphene.Float(required=True, description="Their total, in the rule's currency")
+	base_total = graphene.Float(required=True, description='Their total in the base currency')
+
+	def resolve_count(preview, info):
+		return len(preview.included)
+
+
+class BackfillRowInput(graphene.InputObjectType):
+	due_date = graphene.Date(required=True)
+	include = graphene.Boolean(default_value=True)
+	amount = graphene.Float(description="Another amount, in the rule's currency")
+	rate = graphene.Float(description='Another exchange rate, or one for a day without')
+
+
 class RecurringOccurrenceType(graphene.ObjectType):
 	id = graphene.ID(required=True)
 	due_date = graphene.Date(required=True)
-	status = graphene.String(required=True, description='pending | posted | skipped | failed')
+	status = graphene.String(required=True, description='pending | posted | skipped | failed | queued')
 	amount = graphene.Float(description="What was posted, or the edited amount, in the rule's currency")
 	planned_amount = graphene.Float(description="What it will post when confirmed as it is")
 	principal = graphene.Float()
@@ -144,6 +198,16 @@ class RecurringTransactionType(graphene.ObjectType):
 		graphene.NonNull(ScheduledPaymentType), required=True,
 		count=graphene.Int(default_value=6), description='The next due dates and what they will post')
 	created_at = graphene.DateTime()
+	past_due = graphene.Field(PastDueType, required=True)
+	queued_count = graphene.Int(required=True, description='Past due dates being filled')
+
+	def resolve_past_due(rule, info):
+		dates = offered_dates(rule)
+		return PastDueType(count=len(dates), first=dates[0] if dates else None,
+			last=dates[-1] if dates else None)
+
+	def resolve_queued_count(rule, info):
+		return rule.occurrences.filter(status=OccurrenceStatus.QUEUED).count()
 
 	def resolve_loan(rule, info):
 		return rule.loan_terms()

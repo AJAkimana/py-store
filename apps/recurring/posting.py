@@ -90,29 +90,32 @@ def loan_balance(rule: RecurringTransaction, before: Optional[date] = None) -> D
 	return rule.loan.principal - paid
 
 
-def _planned_loan_payment(rule: RecurringTransaction, due: date, amount: Optional[Decimal]) -> Planned:
-	"""The payment due on `due`, recalculated from what is still owed so earlier extra or
-	changed payments reshape the rest. With `amount` (an override), only the split is worked
-	out: interest on the balance first, the rest repays principal."""
+def loan_payment(
+		rule: RecurringTransaction, number: int, balance: Decimal, amount: Optional[Decimal] = None) -> Planned:
+	"""Payment `number` of a loan when `balance` is still owed, recalculated over the payments
+	left so earlier extra or changed payments reshape the rest. With `amount` (an override),
+	only the split is worked out: interest on the balance first, the rest repays principal."""
 	terms = rule.loan
-	schedule = rule.schedule()
-	dates = list(occurrences(schedule, until=due))
-	if not dates or dates[-1] != due:
-		raise PostingError(f'{due} is not a payment date of this loan.')
-	balance = loan_balance(rule, before=due)
-	if balance <= 0:
-		raise PostingError('This loan is already repaid.')
-
-	places = rule.money_places()
-	remaining = terms.installments - len(dates) + 1
 	payment = loans.loan_schedule(
-		balance, terms.annual_rate, remaining, terms.method,
-		months_per_period=schedule.months_per_period, places=places, first_number=len(dates),
+		balance, terms.annual_rate, terms.installments - number + 1, terms.method,
+		months_per_period=rule.schedule().months_per_period, places=rule.money_places(),
+		first_number=number,
 	)[0]
 	if amount is None:
 		return Planned(payment.payment, payment.principal, payment.interest)
 	interest = min(payment.interest, amount)
 	return Planned(amount, min(amount - interest, balance), interest)
+
+
+def _planned_loan_payment(rule: RecurringTransaction, due: date, amount: Optional[Decimal]) -> Planned:
+	"""The payment due on `due`, from what is still owed before it."""
+	dates = list(occurrences(rule.schedule(), until=due))
+	if not dates or dates[-1] != due:
+		raise PostingError(f'{due} is not a payment date of this loan.')
+	balance = loan_balance(rule, before=due)
+	if balance <= 0:
+		raise PostingError('This loan is already repaid.')
+	return loan_payment(rule, len(dates), balance, amount)
 
 
 def planned_payment(rule: RecurringTransaction, due: date, amount: Optional[Decimal] = None) -> Planned:
@@ -162,6 +165,17 @@ def upcoming_payments(rule: RecurringTransaction, count: int) -> list[ScheduledP
 		balance, terms.annual_rate, terms.installments - number + 1, terms.method,
 		months_per_period=schedule.months_per_period, places=rule.money_places(), first_number=number)
 	return [_from_installment(due, installment) for due, installment in zip(dates, plan)]
+
+
+def loan_totals(rule: RecurringTransaction) -> tuple[Decimal, Decimal]:
+	"""(total repayment, total interest) of a loan: the posted payments plus the ones still to
+	come, projected from what is still owed."""
+	posted = rule.occurrences.filter(status=OccurrenceStatus.POSTED).aggregate(
+		paid=Sum('amount'), interest=Sum('interest'))
+	coming = upcoming_payments(rule, rule.loan.installments)
+	repayment = (posted['paid'] or Decimal(0)) + sum((p.payment for p in coming), Decimal(0))
+	interest = (posted['interest'] or Decimal(0)) + sum((p.interest or Decimal(0) for p in coming), Decimal(0))
+	return repayment, interest
 
 
 def _matching_store(rule: RecurringTransaction, on: date, title: str) -> Optional[Store]:
@@ -227,18 +241,22 @@ def post_occurrence(
 		on: Optional[date] = None,
 		rate: Optional[Decimal] = None,
 		title: Optional[str] = None,
+		check_alerts: bool = True,
 ) -> RecurringOccurrence:
 	"""
 	Record a due date as a transaction: on `on` (the due date by default), for `amount` (the
 	occurrence's override or the planned amount by default), converted at `rate` (that day's
-	rate by default), titled `title` (the rule's by default; the rule keeps its own). Raises
-	PostingError, leaving nothing saved, when it can't be.
+	rate by default, or the one previewed for a back-filled date), titled `title` (the rule's
+	by default; the rule keeps its own). `check_alerts=False` leaves budget alerts to the caller,
+	eg: to check each budget once after filling many dates. Raises PostingError, leaving nothing
+	saved, when it can't be.
 	"""
 	rule = occurrence.rule
 	if occurrence.status == OccurrenceStatus.POSTED:
 		raise PostingError(f'{occurrence.due_date} is already posted.')
 	on = on or occurrence.due_date
 	title = (title or '').strip() or rule.description
+	rate = rate if rate is not None else occurrence.rate
 	planned = planned_payment(rule, occurrence.due_date, amount if amount is not None else occurrence.amount)
 
 	with transaction.atomic():
@@ -251,7 +269,8 @@ def post_occurrence(
 		occurrence.error = ''
 		occurrence.updated_at = timezone.now()
 		occurrence.save()
-	check_budget_alerts(store.budget_id)
+	if check_alerts:
+		check_budget_alerts(store.budget_id)
 	return occurrence
 
 

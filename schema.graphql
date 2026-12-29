@@ -40,6 +40,16 @@ type AppQuery {
   ): [ScheduledPaymentType!]!
 
   """
+  What filling the past due dates of a rule would record. Fill with its token.
+  """
+  recurringBackfillPreview(
+    ruleId: ID!
+
+    """Unticked or changed dates"""
+    rows: [BackfillRowInput!]
+  ): BackfillPreviewType!
+
+  """
   The catalogue offered when planning a budget: recurring items and enabled system items. Budget-only items are listed on their budget.
   """
   budgetItems(
@@ -612,6 +622,10 @@ type RecurringTransactionType {
   """The next due dates and what they will post"""
   upcoming(count: Int = 6): [ScheduledPaymentType!]!
   createdAt: DateTime
+  pastDue: PastDueType!
+
+  """Past due dates being filled"""
+  queuedCount: Int!
 }
 
 type LoanTermsType {
@@ -627,6 +641,14 @@ type LoanTermsType {
   """Still owed, after the posted payments"""
   balance: Float!
   paidInstallments: Int!
+
+  """
+  Everything repaid over the loan: posted payments plus the projected rest
+  """
+  totalRepayment: Float!
+
+  """The interest part of total_repayment"""
+  totalInterest: Float!
 
   """The planned payments from the first, as the loan was set up"""
   schedule: [ScheduledPaymentType!]!
@@ -652,7 +674,7 @@ type RecurringOccurrenceType {
   id: ID!
   dueDate: Date!
 
-  """pending | posted | skipped | failed"""
+  """pending | posted | skipped | failed | queued"""
   status: String!
 
   """What was posted, or the edited amount, in the rule's currency"""
@@ -671,6 +693,13 @@ type RecurringOccurrenceType {
   rule: RecurringTransactionType!
 }
 
+"""Past due dates not recorded yet, offered to fill once"""
+type PastDueType {
+  count: Int!
+  first: Date
+  last: Date
+}
+
 input LoanInput {
   """The amount borrowed, in the rule's currency"""
   principal: Float!
@@ -681,6 +710,63 @@ input LoanInput {
 
   """fixed | annuity | equal_principal | interest_only"""
   method: String = "fixed"
+}
+
+type BackfillPreviewType {
+  """Send it back to fill exactly this"""
+  token: String!
+  currency: CurrencyType!
+  base: CurrencyType!
+  rows: [BackfillRowType!]!
+
+  """Dates that will be recorded"""
+  count: Int!
+
+  """Their total, in the rule's currency"""
+  total: Float!
+
+  """Their total in the base currency"""
+  baseTotal: Float!
+}
+
+type BackfillRowType {
+  dueDate: Date!
+
+  """
+  new | existing (a transaction recorded by hand: it will be linked) | taken (linked to another recurring transaction) | no_rate | repaid (a loan repaid by then) | skipped
+  """
+  status: String!
+  include: Boolean!
+
+  """In the rule's currency"""
+  amount: Float
+  principal: Float
+  interest: Float
+
+  """Loans: still owed after this payment"""
+  balance: Float
+
+  """Units of the base currency per 1 of the rule's currency"""
+  rate: Float
+
+  """The day the rate was published"""
+  rateDate: Date
+  baseAmount: Float
+
+  """The budget it will be linked to"""
+  budgetName: String!
+  itemName: String!
+}
+
+input BackfillRowInput {
+  dueDate: Date!
+  include: Boolean = true
+
+  """Another amount, in the rule's currency"""
+  amount: Float
+
+  """Another exchange rate, or one for a day without"""
+  rate: Float
 }
 
 type BudgetPaginatorType {
@@ -1131,6 +1217,17 @@ type AppMutations {
 
   """Mark a due date as not happening; nothing is recorded for it."""
   skipRecurringOccurrence(id: ID!): SkipRecurringOccurrence
+
+  """
+  Record the past due dates of a rule as previewed, once: unticked dates are marked
+  skipped. A few are recorded at once, more in the background.
+  """
+  fillRecurringPast(rows: [BackfillRowInput!], ruleId: ID!, token: String!): FillRecurringPast
+
+  """
+  Don't fill the past due dates of a rule: they are marked skipped, once.
+  """
+  declineRecurringPast(ruleId: ID!): DeclineRecurringPast
 
   """
   Create an item for the owner, or a system item (admins, `isSystem: true`).
@@ -1600,6 +1697,28 @@ type ConfirmRecurringOccurrence {
 """Mark a due date as not happening; nothing is recorded for it."""
 type SkipRecurringOccurrence {
   occurrence: RecurringOccurrenceType
+}
+
+"""
+Record the past due dates of a rule as previewed, once: unticked dates are marked
+skipped. A few are recorded at once, more in the background.
+"""
+type FillRecurringPast {
+  message: String
+  rule: RecurringTransactionType
+
+  """Dates being recorded"""
+  queued: Int
+  skipped: Int
+  inBackground: Boolean
+}
+
+"""
+Don't fill the past due dates of a rule: they are marked skipped, once.
+"""
+type DeclineRecurringPast {
+  message: String
+  rule: RecurringTransactionType
 }
 
 """

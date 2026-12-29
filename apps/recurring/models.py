@@ -24,7 +24,8 @@ from apps.properties.models import Property
 from apps.recurring import loans
 from apps.recurring.schedule import MONTHLY, YEARLY, Schedule, occurrences
 from apps.users.models import Currency, User
-from d2dstore.models import MONEY_DECIMAL_PLACES, MONEY_MAX_DIGITS, BaseModel
+from d2dstore.models import (
+	MONEY_DECIMAL_PLACES, MONEY_MAX_DIGITS, RATE_DECIMAL_PLACES, RATE_MAX_DIGITS, BaseModel)
 
 
 class Frequency(models.TextChoices):
@@ -49,6 +50,7 @@ class OccurrenceStatus(models.TextChoices):
 	POSTED = 'posted', 'Posted'
 	SKIPPED = 'skipped', 'Skipped'
 	FAILED = 'failed', 'Failed'
+	QUEUED = 'queued', 'Queued to be filled'
 
 
 class LoanMethod(models.TextChoices):
@@ -191,6 +193,11 @@ class RecurringOccurrence(BaseModel):
 	store = models.OneToOneField(
 		'stores.Store', related_name='occurrence', on_delete=models.SET_NULL, null=True, blank=True)
 	error = models.TextField(blank=True, default='')
+	# A past due date filled in afterwards (see apps.recurring.backfill), with the exchange rate
+	# that was previewed for it: units of the base currency per 1 of the rule's currency
+	is_backfill = models.BooleanField(default=False)
+	rate = models.DecimalField(
+		max_digits=RATE_MAX_DIGITS, decimal_places=RATE_DECIMAL_PLACES, null=True, blank=True)
 
 	class Meta:
 		db_table = 'recurring_occurrences'

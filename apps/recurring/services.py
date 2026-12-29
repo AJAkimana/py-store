@@ -20,12 +20,12 @@ from apps.budgets.owner import BudgetOwner
 from apps.budgets.services import validate_item_usable
 from apps.household_members.helpers import get_user_household
 from apps.properties.models import Property
-from apps.recurring import loans
+from apps.recurring import backfill, loans
 from apps.recurring.models import (
 	Frequency, LoanMethod, LoanTerms, OccurrenceStatus, RecurringKind, RecurringOccurrence,
 	RecurringStatus, RecurringTransaction)
 from apps.recurring.posting import PostingError, post_occurrence, skip_occurrence
-from apps.recurring.schedule import Schedule, next_due
+from apps.recurring.schedule import Schedule, next_due, occurrences
 from apps.users.currencies import base_currency_for, find_currency
 from apps.users.models import Currency
 from d2dstore.models import MoneyError
@@ -213,10 +213,25 @@ def pause_rule(rule: RecurringTransaction) -> RecurringTransaction:
 	return rule
 
 
+def _skip_missed(rule: RecurringTransaction, today: date) -> None:
+	"""Record the due dates missed while paused as skipped, so they show in the history and
+	aren't offered as past dates to fill."""
+	if rule.next_due is None or rule.next_due >= today:
+		return
+	handled = set(rule.occurrences.values_list('due_date', flat=True))
+	after = rule.next_due - timedelta(days=1)
+	missed = [due for due in occurrences(rule.schedule(), until=today - timedelta(days=1), after=after)
+		if due not in handled]
+	RecurringOccurrence.objects.bulk_create(
+		[RecurringOccurrence(rule=rule, due_date=due, status=OccurrenceStatus.SKIPPED) for due in missed],
+		ignore_conflicts=True)
+
+
 def resume_rule(rule: RecurringTransaction) -> RecurringTransaction:
-	"""Start again from today: due dates missed while paused are not posted."""
+	"""Start again from today: due dates missed while paused are recorded as skipped."""
 	if rule.status != RecurringStatus.PAUSED:
 		raise GraphQLError('This recurring transaction is not paused')
+	_skip_missed(rule, timezone.localdate())
 	rule.status = RecurringStatus.ACTIVE
 	reschedule(rule, from_today=True)
 	rule.last_error = ''
@@ -263,3 +278,35 @@ def skip(occurrence: RecurringOccurrence) -> RecurringOccurrence:
 		return skip_occurrence(occurrence)
 	except PostingError as error:
 		raise GraphQLError(str(error)) from error
+
+
+def _choices(rows) -> dict[date, 'backfill.RowChoice']:
+	"""The user's choices per offered date, from BackfillRowInput rows."""
+	choices = {}
+	for row in rows or []:
+		amount = to_decimal(row.get('amount'), 'amount') if row.get('amount') is not None else None
+		rate = to_decimal(row.get('rate'), 'exchange rate') if row.get('rate') is not None else None
+		include = row.get('include') is not False
+		choices[row['due_date']] = backfill.RowChoice(include=include, amount=amount, rate=rate)
+	return choices
+
+
+def backfill_preview(rule: RecurringTransaction, rows=None) -> 'backfill.Preview':
+	try:
+		return backfill.preview(rule, _choices(rows))
+	except backfill.BackfillError as error:
+		raise GraphQLError(str(error)) from error
+
+
+def fill_past(user, rule: RecurringTransaction, token: str, rows=None) -> 'backfill.FillResult':
+	try:
+		return backfill.fill(rule, token, _choices(rows), user=user)
+	except backfill.BackfillError as error:
+		raise GraphQLError(str(error)) from error
+
+
+def decline_past(rule: RecurringTransaction) -> int:
+	count = backfill.decline(rule)
+	if not count:
+		raise GraphQLError('There are no past due dates to decline')
+	return count

@@ -7,10 +7,10 @@ from apps.budgets.schema.types import viewer_base_currency
 from apps.recurring.models import OccurrenceStatus, RecurringOccurrence
 from apps.recurring.posting import scheduled_payments
 from apps.recurring.schema.types import (
-	MAX_UPCOMING, LoanInput, RecurringOccurrenceType, RecurringTransactionType,
-	ScheduledPaymentType)
+	MAX_UPCOMING, BackfillPreviewType, BackfillRowInput, LoanInput, RecurringOccurrenceType,
+	RecurringTransactionType, ScheduledPaymentType)
 from apps.recurring.services import (
-	build_schedule, get_owned_rule, loan_plan, owned_rules, to_decimal)
+	backfill_preview, build_schedule, get_owned_rule, loan_plan, owned_rules, to_decimal)
 from apps.users.currencies import find_currency
 from d2dstore.models import MoneyError
 
@@ -43,6 +43,16 @@ class RecurringQuery(graphene.ObjectType):
 		loan=graphene.Argument(LoanInput),
 		count=graphene.Int(default_value=12, description='Due dates to show; a loan shows all of them'),
 		description='The due dates and payments a rule would have, before saving it')
+
+	recurring_backfill_preview = graphene.Field(
+		BackfillPreviewType, required=True,
+		rule_id=graphene.ID(required=True),
+		rows=graphene.List(graphene.NonNull(BackfillRowInput), description='Unticked or changed dates'),
+		description='What filling the past due dates of a rule would record. Fill with its token.')
+
+	@login_required
+	def resolve_recurring_backfill_preview(self, info, rule_id, rows=None):
+		return backfill_preview(get_owned_rule(info.context.user, rule_id), rows)
 
 	@login_required
 	def resolve_recurring_transactions(self, info, status=None, kind=None):

@@ -4,7 +4,7 @@ from graphql_jwt.decorators import login_required
 
 from apps.recurring import services
 from apps.recurring.schema.types import (
-	RecurringOccurrenceType, RecurringTransactionInput, RecurringTransactionType)
+	BackfillRowInput, RecurringOccurrenceType, RecurringTransactionInput, RecurringTransactionType)
 
 
 class CreateRecurringTransaction(graphene.Mutation):
@@ -114,6 +114,46 @@ class SkipRecurringOccurrence(graphene.Mutation):
 		return SkipRecurringOccurrence(occurrence=occurrence)
 
 
+class FillRecurringPast(graphene.Mutation):
+	"""Record the past due dates of a rule as previewed, once: unticked dates are marked
+	skipped. A few are recorded at once, more in the background."""
+	message = graphene.String()
+	rule = graphene.Field(RecurringTransactionType)
+	queued = graphene.Int(description='Dates being recorded')
+	skipped = graphene.Int()
+	in_background = graphene.Boolean()
+
+	class Arguments:
+		rule_id = graphene.ID(required=True)
+		token = graphene.String(required=True)
+		rows = graphene.List(graphene.NonNull(BackfillRowInput))
+
+	@login_required
+	def mutate(self, info, rule_id, token, rows=None):
+		user = info.context.user
+		rule = services.get_owned_rule(user, rule_id)
+		result = services.fill_past(user, rule, token, rows)
+		message = (f'Recording {result.queued} past transactions in the background'
+			if result.in_background else f'Recorded {result.queued} past transactions')
+		return FillRecurringPast(message=message, rule=rule, queued=result.queued,
+			skipped=result.skipped, in_background=result.in_background)
+
+
+class DeclineRecurringPast(graphene.Mutation):
+	"""Don't fill the past due dates of a rule: they are marked skipped, once."""
+	message = graphene.String()
+	rule = graphene.Field(RecurringTransactionType)
+
+	class Arguments:
+		rule_id = graphene.ID(required=True)
+
+	@login_required
+	def mutate(self, info, rule_id):
+		rule = services.get_owned_rule(info.context.user, rule_id)
+		count = services.decline_past(rule)
+		return DeclineRecurringPast(message=f'{count} past due dates marked skipped', rule=rule)
+
+
 class RecurringMutations(graphene.ObjectType):
 	create_recurring_transaction = CreateRecurringTransaction.Field()
 	update_recurring_transaction = UpdateRecurringTransaction.Field()
@@ -122,3 +162,5 @@ class RecurringMutations(graphene.ObjectType):
 	delete_recurring_transaction = DeleteRecurringTransaction.Field()
 	confirm_recurring_occurrence = ConfirmRecurringOccurrence.Field()
 	skip_recurring_occurrence = SkipRecurringOccurrence.Field()
+	fill_recurring_past = FillRecurringPast.Field()
+	decline_recurring_past = DeclineRecurringPast.Field()

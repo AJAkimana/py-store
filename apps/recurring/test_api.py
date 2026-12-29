@@ -189,3 +189,65 @@ class RecurringApiTests(GraphQLTestCase):
 		self.assertEqual(len(preview), 12)
 		self.assertEqual((preview[0]['payment'], preview[-1]['balance']), (112, 0))
 		self.assertIn('Enter an amount', self.error(PREVIEW, start='2027-01-31'))
+
+
+BACKFILL_PREVIEW = '''query($ruleId: ID!, $rows: [BackfillRowInput!]) {
+  recurringBackfillPreview(ruleId: $ruleId, rows: $rows) {
+    token count total baseTotal currency { code } rows { dueDate status include amount baseAmount } } }'''
+FILL_PAST = '''mutation($ruleId: ID!, $token: String!, $rows: [BackfillRowInput!]) {
+  fillRecurringPast(ruleId: $ruleId, token: $token, rows: $rows) {
+    message queued skipped inBackground rule { pastDue { count } } } }'''
+DECLINE_PAST = '''mutation($ruleId: ID!) {
+  declineRecurringPast(ruleId: $ruleId) { message rule { pastDue { count } } } }'''
+PAST_DUE = 'query($id: ID!) { recurringTransaction(id: $id) { pastDue { count first last } queuedCount } }'
+LOAN_TOTALS = 'query($id: ID!) { recurringTransaction(id: $id) { loan { totalRepayment totalInterest principal } } }'
+
+
+class BackfillApiTests(GraphQLTestCase):
+	def setUp(self):
+		super().setUp()
+		self.today = timezone.localdate()
+		self.household.base_currency = get_or_create_currency('RWF')
+		self.household.save()
+		start = (self.today.replace(day=1) - timedelta(days=60)).replace(day=1)
+		rule_input = {'description': 'Rent', 'householdId': str(self.household.id), 'amount': 100000,
+			'currency': 'RWF', 'startDate': start.isoformat(), 'anchorDay': 1}
+		self.rule_id = self.ok(CREATE, input=rule_input)['createRecurringTransaction']['rule']['id']
+
+	def past_count(self):
+		return self.ok(PAST_DUE, id=self.rule_id)['recurringTransaction']['pastDue']
+
+	def test_preview_then_fill_once_with_a_date_unticked(self):
+		past = self.past_count()
+		self.assertGreaterEqual(past['count'], 2)
+		preview = self.ok(BACKFILL_PREVIEW, ruleId=self.rule_id)['recurringBackfillPreview']
+		self.assertEqual(preview['count'], past['count'])
+		self.assertEqual(preview['total'], 100000 * past['count'])
+		rows = [{'dueDate': past['first'], 'include': False}]
+		preview = self.ok(BACKFILL_PREVIEW, ruleId=self.rule_id, rows=rows)['recurringBackfillPreview']
+		self.assertEqual(preview['count'], past['count'] - 1)
+
+		filled = self.ok(FILL_PAST, ruleId=self.rule_id, token=preview['token'], rows=rows)['fillRecurringPast']
+		self.assertEqual((filled['queued'], filled['skipped'], filled['inBackground']), (past['count'] - 1, 1, False))
+		self.assertEqual(filled['rule']['pastDue']['count'], 0)
+		self.assertEqual(Store.objects.count(), past['count'] - 1)
+		self.assertIn('no past due dates', self.error(FILL_PAST, ruleId=self.rule_id, token=preview['token']))
+
+	def test_decline(self):
+		count = self.past_count()['count']
+		declined = self.ok(DECLINE_PAST, ruleId=self.rule_id)['declineRecurringPast']
+		self.assertEqual(declined['message'], f'{count} past due dates marked skipped')
+		self.assertEqual(declined['rule']['pastDue']['count'], 0)
+		self.assertIn('no past due dates', self.error(DECLINE_PAST, ruleId=self.rule_id))
+
+	def test_other_users_cannot_preview(self):
+		self.assertIn('not found', self.error(BACKFILL_PREVIEW, user=make_user(), ruleId=self.rule_id))
+
+	def test_loan_totals(self):
+		loan = {'principal': 300000, 'annualRate': 12, 'installments': 3, 'method': 'annuity'}
+		rule_input = {'description': 'Loan', 'householdId': str(self.household.id), 'currency': 'RWF',
+			'startDate': self.today.isoformat(), 'loan': loan}
+		rule_id = self.ok(CREATE, input=rule_input)['createRecurringTransaction']['rule']['id']
+		totals = self.ok(LOAN_TOTALS, id=rule_id)['recurringTransaction']['loan']
+		self.assertEqual(totals['totalRepayment'] - totals['totalInterest'], 300000)
+		self.assertGreater(totals['totalInterest'], 0)

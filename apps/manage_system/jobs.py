@@ -61,9 +61,28 @@ def _purge_login_events(out: StringIO, _options: dict):
 	out.write(f'Deleted {ssh_events.purge_old_events()} SSH login records older than {days} days\n')
 
 
-def _recurring_transactions(out: StringIO, _options: dict):
-	from apps.recurring.posting import post_due_rules  # pylint: disable=import-outside-toplevel
+def _write_backfill(out: StringIO, summary) -> None:
+	out.write(f'Filled {summary.posted} past due dates, failed {summary.failed}\n')
+	for error in summary.errors:
+		out.write(f'Failed: {error}\n')
 
+
+def _recurring_backfill(out: StringIO, _options: dict):
+	from apps.recurring.backfill import fill_queued  # pylint: disable=import-outside-toplevel
+
+	_write_backfill(out, fill_queued())
+
+
+def _recurring_transactions(out: StringIO, _options: dict):
+	# pylint: disable=import-outside-toplevel
+	from apps.recurring.backfill import fill_queued, retry_failed
+	from apps.recurring.posting import post_due_rules
+
+	# Past dates first, so a loan's later payments see their balance
+	retried = retry_failed()
+	if retried:
+		out.write(f'Retrying {retried} past due dates that failed\n')
+	_write_backfill(out, fill_queued())
 	summary = post_due_rules()
 	out.write(f'Posted {summary.posted}, waiting for confirmation {summary.pending}, '
 		f'failed {summary.failed}, ended {summary.ended}\n')
@@ -91,6 +110,10 @@ JOBS = {job.key: job for job in (
 		'Records the transactions of subscriptions, loans and other recurring charges that are due, '
 		'or queues them for confirmation. Missed days are caught up; failed ones retry on the next run.',
 		'Daily at 01:00', _recurring_transactions),
+	Job('recurring_backfill', 'Fill past recurring transactions',
+		'Records the past due dates someone chose to fill. Started when they confirm; dates that '
+		'fail are retried by the daily Recurring transactions job.',
+		'When someone fills past due dates', _recurring_backfill),
 )}
 
 

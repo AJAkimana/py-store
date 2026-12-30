@@ -56,6 +56,8 @@ class StoreQuery(graphene.ObjectType):
 			search_filter &= get_member_filter(user, search_member)
 			stores = Store.objects.filter(search_filter)
 
+		# Many share a date: without a fixed order, a page could repeat or skip some of them
+		stores = stores.order_by('-action_date', '-created_at', 'id')
 		paginated_result = paginate_data(stores, page_count, page_number)
 		paginated_result['aggregate'] = get_aggregated_in_out(stores)
 		return paginated_result
